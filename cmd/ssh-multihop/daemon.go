@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -97,7 +98,7 @@ func runDaemon(c *cli.Context) error {
 	defer database.Close()
 
 	// Check if API server port is already in use BEFORE starting any forwards
-	apiAddr := fmt.Sprintf("%s:%d", host, port)
+	apiAddr := net.JoinHostPort(host, strconv.Itoa(port))
 	conn, err := net.DialTimeout("tcp", apiAddr, 100*time.Millisecond)
 	if err == nil {
 		conn.Close()
