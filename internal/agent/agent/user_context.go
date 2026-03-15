@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/utils"
+	"github.com/hallelujah-shih/ssh-multihop/internal/utils"
 	"go.uber.org/zap"
 )
 

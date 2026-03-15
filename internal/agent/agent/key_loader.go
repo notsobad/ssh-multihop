@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/config"
+	"github.com/hallelujah-shih/ssh-multihop/internal/config"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"

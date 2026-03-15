@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	agentpkg "github.com/hallelujah-shih/ssh-multihop/internal/pkg/agent"
+	agentpkg "github.com/hallelujah-shih/ssh-multihop/internal/agent"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"

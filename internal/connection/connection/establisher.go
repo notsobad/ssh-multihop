@@ -5,7 +5,7 @@ import (
 	"net"
 	"syscall"
 
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/tunnel"
+	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 	"golang.org/x/crypto/ssh"
 )
 

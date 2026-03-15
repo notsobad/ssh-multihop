@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/tunnel"
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/utils"
+	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
+	"github.com/hallelujah-shih/ssh-multihop/internal/utils"
 	agent "github.com/xanzy/ssh-agent"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"

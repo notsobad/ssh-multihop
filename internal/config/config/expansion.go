@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/utils"
+	"github.com/hallelujah-shih/ssh-multihop/internal/utils"
 )
 
 // expandPath expands a file path with tilde (~) and environment variables.
