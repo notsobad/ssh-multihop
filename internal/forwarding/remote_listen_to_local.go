@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/tunnel"
+	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 )

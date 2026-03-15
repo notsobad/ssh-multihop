@@ -9,7 +9,7 @@ import (
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
 	"github.com/hallelujah-shih/ssh-multihop/internal/forwarding"
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/tunnel"
+	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 	"github.com/hallelujah-shih/ssh-multihop/internal/util"
 	"go.uber.org/zap"
 	"gorm.io/gorm"

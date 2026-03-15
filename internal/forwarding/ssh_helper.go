@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/config"
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/tunnel"
+	"github.com/hallelujah-shih/ssh-multihop/internal/config"
+	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 )
 
 // BuildHopChainFromSSHConfig builds a hop chain by parsing SSH config

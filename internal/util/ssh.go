@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/config"
+	"github.com/hallelujah-shih/ssh-multihop/internal/config"
 )
 
 // ResolveHost resolves hostname to IP address following SSH resolution order:
