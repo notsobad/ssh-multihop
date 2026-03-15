@@ -1,0 +1,325 @@
+package forwarding
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestLocalListenToRemote_BasicLifecycle tests the basic lifecycle of a forward
+func TestLocalListenToRemote_BasicLifecycle(t *testing.T) {
+	// Find free port for testing
+	port, err := findFreePort()
+	require.NoError(t, err)
+	bindAddr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	// Create test database
+	testDB, err := createTestDB()
+	require.NoError(t, err)
+	defer testDB.Close()
+
+	// Create forward with invalid SSH config (will fail to connect, but that's OK)
+	forwardID := "test-forward-1"
+	hopChain := []*tunnel.HopConfig{
+		{
+			Host:         "testhost",
+			HostName:     "invalid-host-that-does-not-exist.example.com",
+			Port:         22,
+			User:         "testuser",
+			IdentityFile: "/nonexistent/key",
+		},
+	}
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+
+	// Test initial status
+	assert.Equal(t, StatusStopped, lf.Status())
+	assert.Equal(t, "local_listen_to_remote", lf.Type())
+	assert.Contains(t, lf.String(), bindAddr)
+
+	// Test that start fails (invalid SSH config)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	startErr := lf.Start(ctx)
+	assert.Error(t, startErr, "Start should fail with invalid SSH config")
+
+	// Status should be error after failed start
+	assert.Eventually(t, func() bool {
+		return lf.Status() == StatusError
+	}, 2*time.Second, 100*time.Millisecond, "Forward should be in error state after failed start")
+
+	// Verify database was updated with error status
+	status, err := testDB.GetStatus(forwardID)
+	require.NoError(t, err, "Should be able to retrieve status from database")
+	assert.Equal(t, "error", status.Status, "Database status should be error")
+	assert.NotEmpty(t, status.ErrorMessage, "Error message should be set in database")
+
+	// Test stop (should be safe to call even after error)
+	stopErr := lf.Stop()
+	assert.NoError(t, stopErr, "Stop should not return error even after failed start")
+}
+
+// TestLocalListenToRemote_StatusTransitions tests status transitions
+func TestLocalListenToRemote_StatusTransitions(t *testing.T) {
+	port, err := findFreePort()
+	require.NoError(t, err)
+	bindAddr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	testDB, err := createTestDB()
+	require.NoError(t, err)
+	defer testDB.Close()
+
+	forwardID := "test-forward-transitions"
+	hopChain := []*tunnel.HopConfig{
+		{
+			Host:         "testhost",
+			HostName:     "invalid.example.com",
+			Port:         22,
+			User:         "testuser",
+			IdentityFile: "/nonexistent/key",
+		},
+	}
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+
+	// Initial state: Stopped
+	assert.Equal(t, StatusStopped, lf.Status())
+
+	// Attempt to start (will fail, but transitions through statuses)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	startErr := lf.Start(ctx)
+
+	// After failed start, should be in error state
+	assert.Error(t, startErr)
+	assert.Eventually(t, func() bool {
+		return lf.Status() == StatusError
+	}, 2*time.Second, 100*time.Millisecond)
+
+	// Stop should transition to Stopped
+	stopErr := lf.Stop()
+	assert.NoError(t, stopErr)
+	assert.Equal(t, StatusStopped, lf.Status())
+}
+
+// TestLocalListenToRemote_String tests string representation
+func TestLocalListenToRemote_String(t *testing.T) {
+	testDB, err := createTestDB()
+	require.NoError(t, err)
+	defer testDB.Close()
+
+	lf := NewLocalListenToRemote(
+		"127.0.0.1:8888",
+		"192.168.1.100:9999",
+		"test-id",
+		testDB,
+		[]*tunnel.HopConfig{},
+	)
+
+	str := lf.String()
+	assert.Contains(t, str, "LocalListenToRemote")
+	assert.Contains(t, str, "127.0.0.1:8888")
+	assert.Contains(t, str, "192.168.1.100:9999")
+}
+
+// TestLocalListenToRemote_Type tests forward type
+func TestLocalListenToRemote_Type(t *testing.T) {
+	testDB, err := createTestDB()
+	require.NoError(t, err)
+	defer testDB.Close()
+
+	lf := NewLocalListenToRemote(
+		"127.0.0.1:8888",
+		"192.168.1.100:9999",
+		"test-id",
+		testDB,
+		[]*tunnel.HopConfig{},
+	)
+
+	assert.Equal(t, "local_listen_to_remote", lf.Type())
+}
+
+// TestLocalListenToRemote_HealthCheckWhenStopped tests health check when stopped
+func TestLocalListenToRemote_HealthCheckWhenStopped(t *testing.T) {
+	testDB, err := createTestDB()
+	require.NoError(t, err)
+	defer testDB.Close()
+
+	lf := NewLocalListenToRemote(
+		"127.0.0.1:8888",
+		"192.168.1.100:9999",
+		"test-id",
+		testDB,
+		[]*tunnel.HopConfig{},
+	)
+
+	// Health check should fail when not running
+	err = lf.HealthCheck()
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "not running")
+}
+
+// TestLocalListenToRemote_ConcurrentStop tests concurrent stop calls
+func TestLocalListenToRemote_ConcurrentStop(t *testing.T) {
+	port, err := findFreePort()
+	require.NoError(t, err)
+	bindAddr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	testDB, err := createTestDB()
+	require.NoError(t, err)
+	defer testDB.Close()
+
+	forwardID := "test-concurrent-stop"
+	hopChain := []*tunnel.HopConfig{
+		{
+			Host:         "testhost",
+			HostName:     "invalid.example.com",
+			Port:         22,
+			User:         "testuser",
+			IdentityFile: "/nonexistent/key",
+		},
+	}
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+
+	// Start (will fail)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	_ = lf.Start(ctx)
+
+	// Wait for error state
+	assert.Eventually(t, func() bool {
+		return lf.Status() == StatusError
+	}, 2*time.Second, 100*time.Millisecond)
+
+	// Call Stop multiple times concurrently
+	done := make(chan bool, 10)
+	for i := 0; i < 10; i++ {
+		go func() {
+			lf.Stop()
+			done <- true
+		}()
+	}
+
+	// All stops should complete without deadlock
+	for i := 0; i < 10; i++ {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Timeout waiting for Stop() to complete")
+		}
+	}
+
+	// Status should be stopped
+	assert.Equal(t, StatusStopped, lf.Status())
+}
+
+// TestLocalListenToRemote_DatabaseStatusUpdate tests database status updates
+func TestLocalListenToRemote_DatabaseStatusUpdate(t *testing.T) {
+	port, err := findFreePort()
+	require.NoError(t, err)
+	bindAddr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	testDB, err := createTestDB()
+	require.NoError(t, err)
+	defer testDB.Close()
+
+	forwardID := "test-db-status"
+	hopChain := []*tunnel.HopConfig{
+		{
+			Host:         "testhost",
+			HostName:     "invalid.example.com",
+			Port:         22,
+			User:         "testuser",
+			IdentityFile: "/nonexistent/key",
+		},
+	}
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+
+	// Start (will fail and update database)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	startErr := lf.Start(ctx)
+	assert.Error(t, startErr)
+
+	// Verify database was updated
+	assert.Eventually(t, func() bool {
+		status, err := testDB.GetStatus(forwardID)
+		if err != nil {
+			return false
+		}
+		return status.Status == "error" && status.ErrorMessage != ""
+	}, 2*time.Second, 100*time.Millisecond, "Database should contain error status")
+
+	// Get final status
+	status, err := testDB.GetStatus(forwardID)
+	require.NoError(t, err)
+	assert.Equal(t, "error", status.Status)
+	assert.NotEmpty(t, status.ErrorMessage)
+	assert.NotZero(t, status.LastHeartbeat)
+}
+
+// TestLocalListenToRemote_NilDatabase tests behavior with nil database
+func TestLocalListenToRemote_NilDatabase(t *testing.T) {
+	port, err := findFreePort()
+	require.NoError(t, err)
+	bindAddr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	// Create forward with nil database
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-nil-db", nil, []*tunnel.HopConfig{
+		{
+			Host:         "testhost",
+			HostName:     "invalid.example.com",
+			Port:         22,
+			User:         "testuser",
+			IdentityFile: "/nonexistent/key",
+		},
+	})
+
+	// Start should still fail gracefully
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	startErr := lf.Start(ctx)
+	assert.Error(t, startErr)
+	assert.Eventually(t, func() bool {
+		return lf.Status() == StatusError
+	}, 2*time.Second, 100*time.Millisecond)
+
+	// Stop should work
+	assert.NoError(t, lf.Stop())
+}
+
+// TestLocalListenToRemote_EmptyHopChain tests behavior with empty hop chain
+func TestLocalListenToRemote_EmptyHopChain(t *testing.T) {
+	port, err := findFreePort()
+	require.NoError(t, err)
+	bindAddr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	testDB, err := createTestDB()
+	require.NoError(t, err)
+	defer testDB.Close()
+
+	// Create forward with empty hop chain
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-empty-hop", testDB, []*tunnel.HopConfig{})
+
+	// Start should fail (no SSH config)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	startErr := lf.Start(ctx)
+	assert.Error(t, startErr)
+	assert.Eventually(t, func() bool {
+		return lf.Status() == StatusError
+	}, 2*time.Second, 100*time.Millisecond)
+}
