@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/agent"
 	"github.com/hallelujah-shih/ssh-multihop/internal/api"
@@ -126,19 +127,36 @@ func runDaemon(c *cli.Context) error {
 	// Wait for signal or error
 	select {
 	case sig := <-sigCh:
-		zap.L().Info("Received signal, shutting down", zap.String("signal", sig.String()))
+		zap.L().Info("Received signal, shutting down gracefully", zap.String("signal", sig.String()))
 		cancel()
-		err := <-errCh
+
+		// Start a goroutine to wait for server shutdown
+		// This prevents blocking if server takes time to shutdown
+		shutdownDone := make(chan struct{})
+		go func() {
+			<-errCh
+			close(shutdownDone)
+		}()
+
+		// Wait for server shutdown or timeout (5 seconds max)
+		select {
+		case <-shutdownDone:
+			zap.L().Info("Server shutdown complete")
+		case <-time.After(5 * time.Second):
+			zap.L().Warn("Server shutdown timeout, forcing exit")
+		}
 
 		// Clean up built-in SSH agent on graceful shutdown
 		if agent, agentErr := agent.GetBuiltInAgent(); agentErr == nil {
 			if stopErr := agent.Stop(); stopErr != nil {
 				zap.L().Warn("Failed to stop built-in SSH agent",
 					zap.Error(stopErr))
+			} else {
+				zap.L().Info("Built-in SSH agent stopped successfully")
 			}
 		}
 
-		return err
+		return nil
 	case err := <-errCh:
 		if err != nil {
 			zap.L().Error("Server error", zap.Error(err))
