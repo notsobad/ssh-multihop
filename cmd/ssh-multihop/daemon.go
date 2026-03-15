@@ -21,7 +21,13 @@ import (
 )
 
 func init() {
-	logger, _ := zap.NewDevelopment()
+	logger, err := zap.NewDevelopment()
+	if err != nil {
+		// If we can't create a logger, we can't use zap for logging.
+		// Fall back to stderr + exit.
+		fmt.Fprintf(os.Stderr, "fatal error: failed to initialize logger: %v\n", err)
+		os.Exit(1)
+	}
 	zap.ReplaceGlobals(logger)
 }
 
