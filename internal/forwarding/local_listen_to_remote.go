@@ -1,0 +1,434 @@
+package forwarding
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/hallelujah-shih/ssh-multihop/internal/db"
+	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/tunnel"
+	"go.uber.org/zap"
+	"golang.org/x/crypto/ssh"
+)
+
+// LocalListenToRemote implements SSH -L: listen on local, forward to remote
+//
+// Example: ssh -L 127.0.0.1:8888:vmr.u24:8888
+//
+// Listens on local port and forwards connections to remote service via SSH tunnel.
+//
+// Simplified design:
+// - Only handles connection and health checking
+// - On health check failure: sets database status to error and cleans up resources
+// - No retry/rebuild logic (managed by ForwardService)
+type LocalListenToRemote struct {
+	bindAddr   string
+	targetAddr string // Full target service address (e.g., "127.0.0.1:8888" or "192.168.1.100:8888")
+	forwardID  string // For database status updates
+
+	// Database for status updates
+	db *db.Database
+
+	// Internal state
+	status      ForwardStatus
+	statusMu    sync.RWMutex
+	listener    net.Listener
+	cancelFunc  context.CancelFunc
+	wg          sync.WaitGroup
+	ctx         context.Context
+	cleanupOnce sync.Once // Ensure resources are only cleaned up once
+
+	// Connection management
+	hopChain    []*tunnel.HopConfig
+	connCleanup CleanupFunc
+	sshClient   *ssh.Client
+
+	// Health monitoring
+	healthCheckInterval time.Duration
+	healthCheckTicker   *time.Ticker
+	healthCheckDone     chan struct{}
+}
+
+// NewLocalListenToRemote creates a new local forward
+//
+// bindAddr: local address to listen on (e.g., "127.0.0.1:8888")
+// targetAddr: target service address (e.g., "127.0.0.1:8888" or "192.168.1.100:8888")
+// forwardID: unique identifier for database status updates
+// db: database for status updates
+// hopChain: SSH hops to traverse
+func NewLocalListenToRemote(bindAddr, targetAddr string, forwardID string, db *db.Database, hopChain []*tunnel.HopConfig) *LocalListenToRemote {
+	return &LocalListenToRemote{
+		bindAddr:            bindAddr,
+		targetAddr:          targetAddr,
+		forwardID:           forwardID,
+		db:                  db,
+		hopChain:            hopChain,
+		status:              StatusStopped,
+		healthCheckInterval: 15 * time.Second,
+		healthCheckDone:     make(chan struct{}),
+	}
+}
+
+// String returns a string representation
+func (lf *LocalListenToRemote) String() string {
+	return fmt.Sprintf("LocalListenToRemote[%s → %s]", lf.bindAddr, lf.targetAddr)
+}
+
+// Type returns LocalListenToRemote
+func (lf *LocalListenToRemote) Type() string {
+	return "local_listen_to_remote"
+}
+
+// Status returns the current status
+func (lf *LocalListenToRemote) Status() ForwardStatus {
+	lf.statusMu.RLock()
+	defer lf.statusMu.RUnlock()
+	return lf.status
+}
+
+// setStatus updates the status
+func (lf *LocalListenToRemote) setStatus(status ForwardStatus) {
+	lf.statusMu.Lock()
+	defer lf.statusMu.Unlock()
+	lf.status = status
+}
+
+// setErrorStatus sets database status to error
+func (lf *LocalListenToRemote) setErrorStatus(errorMsg string) {
+	lf.setStatus(StatusError)
+
+	if lf.db != nil && lf.forwardID != "" {
+		forwardStatus := &db.ForwardStatus{
+			ForwardID:     lf.forwardID,
+			Status:        "error",
+			LastHeartbeat: time.Now(),
+			ErrorMessage:  errorMsg,
+		}
+
+		if err := lf.db.CreateOrUpdateStatus(forwardStatus); err != nil {
+			zap.L().Error("Failed to update error status in database",
+				zap.String("forward_id", lf.forwardID),
+				zap.Error(err))
+		} else {
+			zap.L().Info("Set database status to error",
+				zap.String("forward_id", lf.forwardID),
+				zap.String("error", errorMsg))
+		}
+	}
+}
+
+// Start begins listening on local address and forwarding to remote
+// This method blocks until the forward is stopped or an error occurs.
+// On error, sets database status to error and cleans up resources.
+func (lf *LocalListenToRemote) Start(ctx context.Context) error {
+	lf.setStatus(StatusStopped)
+
+	// Create cancellable context
+	innerCtx, cancel := context.WithCancel(ctx)
+	lf.ctx = innerCtx
+	lf.cancelFunc = cancel
+	defer func() {
+		if lf.Status() != StatusRunning {
+			// Failed to start, set database status to error
+			lf.setErrorStatus("failed to start")
+		}
+	}()
+
+	// Establish SSH connections
+	zap.L().Info("Establishing SSH connections for local forward",
+		zap.String("bind", lf.bindAddr),
+		zap.String("target", lf.targetAddr))
+
+	sshClient, connCleanup, err := establishSSHConnection(lf.hopChain)
+	if err != nil {
+		zap.L().Error("SSH connection failed",
+			zap.String("forward", lf.String()),
+			zap.Error(err))
+		return fmt.Errorf("failed to establish SSH connection: %w", err)
+	}
+
+	// Create listener (supports both TCP and UDS)
+	network := "tcp"
+	bindAddr := lf.bindAddr
+	if len(lf.bindAddr) > 7 && lf.bindAddr[:7] == "unix://" {
+		network = "unix"
+		bindAddr = lf.bindAddr[7:] // Strip "unix://" prefix
+	}
+
+	listener, err := net.Listen(network, bindAddr)
+	if err != nil {
+		connCleanup()
+		zap.L().Error("Failed to listen",
+			zap.String("forward", lf.String()),
+			zap.String("bind", lf.bindAddr),
+			zap.Error(err))
+		return fmt.Errorf("failed to create listener: %w", err)
+	}
+
+	// Success! Store resources and start forward
+	lf.sshClient = sshClient
+	lf.connCleanup = connCleanup
+	lf.listener = listener
+
+	// CRITICAL: Setup deferred cleanup for partially initialized resources
+	// If anything fails after this point (before goroutines start), ensure cleanup
+	// Use cleanupOnce to avoid double-cleanup if Stop() is also called
+	defer func() {
+		if lf.Status() != StatusRunning {
+			// Trigger unified cleanup if we haven't reached Running status
+			// cleanupOnce ensures cleanup only runs once, even if Stop() was also called
+			lf.cleanupOnce.Do(func() {
+				zap.L().Warn("Cleaning up partially initialized local forward",
+					zap.String("forward", lf.String()))
+
+				// Stop health monitoring if it was started
+				if lf.healthCheckDone != nil {
+					close(lf.healthCheckDone)
+				}
+				if lf.healthCheckTicker != nil {
+					lf.healthCheckTicker.Stop()
+				}
+
+				// Close SSH connection
+				if lf.connCleanup != nil {
+					lf.connCleanup()
+				}
+
+				// Close listener
+				if lf.listener != nil {
+					lf.listener.Close()
+				}
+
+				zap.L().Info("Partial cleanup complete",
+					zap.String("forward", lf.String()))
+			})
+		}
+	}()
+
+	zap.L().Info("Local forward listening",
+		zap.String("forward", lf.String()),
+		zap.String("bind", lf.bindAddr))
+
+	lf.setStatus(StatusRunning)
+
+	// Start health monitoring
+	lf.startHealthMonitoring(innerCtx)
+
+	// Start accept loop
+	lf.wg.Add(1) // Add acceptLoop to WaitGroup
+	go lf.acceptLoop(innerCtx)
+
+	return nil
+}
+
+// acceptLoop accepts connections and forwards them to remote
+func (lf *LocalListenToRemote) acceptLoop(ctx context.Context) {
+	defer lf.wg.Done()
+
+	// Track if acceptLoop exits due to error (not normal shutdown)
+	exitedWithError := false
+	defer func() {
+		// CRITICAL: If acceptLoop exits unexpectedly, set error status
+		// This triggers ForwardService to rebuild the forward
+		if exitedWithError && lf.Status() == StatusRunning {
+			zap.L().Error("Accept loop exited unexpectedly due to error",
+				zap.String("forward", lf.String()))
+			lf.setErrorStatus("accept loop failed unexpectedly")
+		}
+	}()
+
+	for {
+		// Check context before blocking accept
+		select {
+		case <-ctx.Done():
+			zap.L().Info("Accept loop stopped by context",
+				zap.String("forward", lf.String()))
+			return
+		default:
+		}
+
+		// Set accept deadline to allow checking context
+		tcpListener, ok := lf.listener.(*net.TCPListener)
+		if ok {
+			if err := tcpListener.SetDeadline(time.Now().Add(1 * time.Second)); err != nil {
+				zap.L().Error("Failed to set deadline",
+					zap.String("forward", lf.String()),
+					zap.Error(err))
+				exitedWithError = true
+				return
+			}
+		}
+
+		conn, err := lf.listener.Accept()
+		if err != nil {
+			// Timeout is expected (due to deadline) - not an error
+			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+				continue
+			}
+			// Real error - mark as error exit
+			exitedWithError = true
+			// Log error (ignore "use of closed network connection" during cleanup)
+			if err.Error() != "use of closed network connection" {
+				zap.L().Error("Accept error",
+					zap.String("forward", lf.String()),
+					zap.Error(err))
+			}
+			return
+		}
+
+		// Handle connection
+		lf.wg.Add(1)
+		go func() {
+			defer lf.wg.Done()
+			lf.handleConnection(conn)
+		}()
+	}
+}
+
+// handleConnection forwards a single connection
+func (lf *LocalListenToRemote) handleConnection(localConn net.Conn) {
+	defer localConn.Close()
+
+	// Dial remote via SSH using targetAddr from config
+	remoteConn, err := lf.sshClient.Dial("tcp", lf.targetAddr)
+	if err != nil {
+		zap.L().Error("Failed to dial remote",
+			zap.String("target", lf.targetAddr),
+			zap.Error(err))
+		return
+	}
+	defer remoteConn.Close()
+
+	// Bidirectional forwarding
+	zap.L().Debug("Forwarding connection",
+		zap.String("local", localConn.RemoteAddr().String()),
+		zap.String("remote", lf.targetAddr))
+
+	// Start forwarding using utility
+	if err := bidirectionalCopy(localConn, remoteConn); err != nil {
+		zap.L().Debug("Forwarding stopped",
+			zap.String("error", err.Error()))
+	}
+}
+
+// Stop stops the local forward and cleans up all resources
+// copyWithContext ensures handlers exit quickly when context is canceled
+//
+// ⚠️ CRITICAL: StatusStopped means "user manually stopped, DO NOT rebuild"
+// - Health check failures should NOT call Stop() - they keep StatusError for rebuild
+// - Only user-initiated stop actions should call Stop()
+// - See startHealthMonitoring() for error handling (cleans resources without Stop())
+func (lf *LocalListenToRemote) Stop() error {
+	zap.L().Info("Stopping local forward",
+		zap.String("forward", lf.String()))
+
+	lf.setStatus(StatusStopped)
+
+	// Use sync.Once to ensure cleanup only happens once
+	lf.cleanupOnce.Do(func() {
+		// Step 1: Stop health monitoring first
+		if lf.healthCheckDone != nil {
+			close(lf.healthCheckDone)
+		}
+		if lf.healthCheckTicker != nil {
+			lf.healthCheckTicker.Stop()
+		}
+
+		// Step 2: Cancel context to unblock all goroutines
+		if lf.cancelFunc != nil {
+			lf.cancelFunc()
+		}
+
+		// Step 3: Close listener to stop accepting new connections
+		if lf.listener != nil {
+			lf.listener.Close()
+		}
+
+		// Step 4: Close SSH connections (this will unblock dial operations)
+		if lf.connCleanup != nil {
+			lf.connCleanup()
+		}
+
+		// Step 5: Wait for all connection handlers to finish
+		lf.wg.Wait()
+	})
+
+	zap.L().Info("Local forward stopped",
+		zap.String("forward", lf.String()))
+
+	return nil
+}
+
+// HealthCheck checks if the forward is healthy
+func (lf *LocalListenToRemote) HealthCheck() error {
+	if lf.Status() != StatusRunning {
+		return fmt.Errorf("forward not running (status: %s)", lf.Status())
+	}
+
+	// Check if listener is still active
+	if lf.listener == nil {
+		return fmt.Errorf("listener is nil")
+	}
+
+	// Check if SSH client is still connected
+	if lf.sshClient == nil {
+		return fmt.Errorf("SSH client is nil")
+	}
+
+	// Send keepalive to check connection
+	_, _, err := lf.sshClient.SendRequest("keepalive@openssh.com", true, nil)
+	if err != nil {
+		return fmt.Errorf("SSH connection check failed: %w", err)
+	}
+
+	return nil
+}
+
+// startHealthMonitoring starts the health monitoring goroutine
+func (lf *LocalListenToRemote) startHealthMonitoring(ctx context.Context) {
+	lf.wg.Add(1)
+	lf.healthCheckTicker = time.NewTicker(lf.healthCheckInterval)
+
+	go func() {
+		defer lf.wg.Done()
+		defer zap.L().Info("Health monitoring stopped",
+			zap.String("forward", lf.String()))
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-lf.healthCheckDone:
+				return
+			case <-lf.healthCheckTicker.C:
+				if err := lf.HealthCheck(); err != nil {
+					zap.L().Warn("Health check failed, setting error status",
+						zap.String("forward", lf.String()),
+						zap.Error(err))
+
+					// Set database status to error
+					lf.setErrorStatus(err.Error())
+
+					// Stop ticker and cancel context to notify all goroutines to exit
+					// This ensures acceptLoop exits promptly
+					if lf.healthCheckTicker != nil {
+						lf.healthCheckTicker.Stop()
+					}
+					if lf.cancelFunc != nil {
+						lf.cancelFunc()
+					}
+					return
+				}
+			}
+		}
+	}()
+
+	zap.L().Info("Health monitoring started",
+		zap.String("forward", lf.String()),
+		zap.String("interval", lf.healthCheckInterval.String()))
+}
+
+// Removed: attemptRepair and reconnect methods
+// Rebuild logic is now handled by ForwardService

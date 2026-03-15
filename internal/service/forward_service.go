@@ -1,0 +1,744 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/hallelujah-shih/ssh-multihop/internal/db"
+	"github.com/hallelujah-shih/ssh-multihop/internal/forwarding"
+	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/tunnel"
+	"github.com/hallelujah-shih/ssh-multihop/internal/util"
+	"go.uber.org/zap"
+	"gorm.io/gorm"
+)
+
+// ForwardService manages port forwards
+type ForwardService struct {
+	db     *db.Database
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	// Active forwards
+	forwards map[string]ForwardWrapper
+	mu       sync.RWMutex
+
+	// 轮询同步控制
+	syncCancel   context.CancelFunc
+	syncInterval time.Duration
+
+	// Rebuild backoff control (exponential backoff with max 120s)
+	consecutiveFailures map[string]int       // forwardID -> 连续失败次数
+	lastRebuildTime     map[string]time.Time // forwardID -> 上次rebuild时间
+	baseBackoff         time.Duration        // 基础回避时间（1秒）
+	maxBackoff          time.Duration        // 最大回避时间（120秒）
+}
+
+// ForwardWrapper wraps different forward implementations
+type ForwardWrapper struct {
+	Type                 db.ForwardType
+	LocalListenToRemote  *forwarding.LocalListenToRemote
+	RemoteListenToLocal  *forwarding.RemoteListenToLocal
+	RemoteListenToRemote *forwarding.RemoteListenToRemote
+	ctx                  context.Context
+	cancel               context.CancelFunc
+}
+
+// New creates a new ForwardService
+func New(database *db.Database) *ForwardService {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &ForwardService{
+		db:                  database,
+		ctx:                 ctx,
+		cancel:              cancel,
+		forwards:            make(map[string]ForwardWrapper),
+		syncInterval:        5 * time.Second, // 默认5秒轮询
+		consecutiveFailures: make(map[string]int),
+		lastRebuildTime:     make(map[string]time.Time),
+		baseBackoff:         1 * time.Second,   // 基础回避1秒
+		maxBackoff:          120 * time.Second, // 最大回避120秒
+	}
+}
+
+// Start starts all forwards from database
+func (s *ForwardService) Start() error {
+	zap.L().Info("Starting ForwardService")
+
+	// Load forwards from database
+	forwards, err := s.db.ListForwards()
+	if err != nil {
+		return fmt.Errorf("failed to load forwards: %w", err)
+	}
+
+	zap.L().Info("Loaded forwards from database", zap.Int("count", len(forwards)))
+
+	// Clean up old status records
+	if err := s.db.CleanStatuses(); err != nil {
+		zap.L().Warn("Failed to clean old status records", zap.Error(err))
+	}
+
+	// Start each forward
+	for _, fwd := range forwards {
+		if err := s.startForward(&fwd); err != nil {
+			zap.L().Error("Failed to start forward",
+				zap.String("id", fwd.ID),
+				zap.Error(err))
+			// Update status to error
+			s.updateStatus(fwd.ID, "error", err.Error())
+		}
+	}
+
+	// 启动轮询goroutine
+	syncCtx, syncCancel := context.WithCancel(s.ctx)
+	s.syncCancel = syncCancel
+	go s.syncLoop(syncCtx)
+
+	zap.L().Info("ForwardService started",
+		zap.Duration("sync_interval", s.syncInterval),
+		zap.Int("active_forwards", len(s.forwards)))
+
+	return nil
+}
+
+// Stop stops all forwards
+func (s *ForwardService) Stop() error {
+	zap.L().Info("Stopping ForwardService")
+
+	// 停止轮询
+	if s.syncCancel != nil {
+		zap.L().Info("Stopping sync loop")
+		s.syncCancel()
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// Stop all forwards
+	for id, wrapper := range s.forwards {
+		zap.L().Info("Stopping forward", zap.String("id", id))
+		s.stopWrapper(wrapper)
+		delete(s.forwards, id)
+	}
+
+	// Cancel context
+	s.cancel()
+
+	return nil
+}
+
+// syncLoop 轮询同步循环
+func (s *ForwardService) syncLoop(ctx context.Context) {
+	ticker := time.NewTicker(s.syncInterval)
+	defer ticker.Stop()
+
+	zap.L().Info("Sync loop started", zap.Duration("interval", s.syncInterval))
+
+	for {
+		zap.L().Debug("Sync loop waiting for ticker or context")
+		select {
+		case <-ctx.Done():
+			zap.L().Warn("Sync loop context cancelled - exiting", zap.Error(ctx.Err()))
+			return
+		case t := <-ticker.C:
+			zap.L().Debug("Sync loop tick triggered", zap.Time("tick_time", t))
+			s.sync()
+			zap.L().Debug("Sync loop completed sync() call")
+		}
+	}
+}
+
+// sync 同步数据库和内存状态
+func (s *ForwardService) sync() {
+	startTime := time.Now()
+	zap.L().Debug("Sync: Starting sync")
+
+	// 获取数据库中的所有forwards
+	zap.L().Debug("Sync: Listing forwards from database")
+	dbForwards, err := s.db.ListForwards()
+	if err != nil {
+		zap.L().Error("Sync: Failed to list forwards from database", zap.Error(err))
+		return
+	}
+	zap.L().Debug("Sync: Listed forwards", zap.Int("count", len(dbForwards)))
+
+	// 构建数据库ID集合
+	dbIDs := make(map[string]bool)
+	for _, fwd := range dbForwards {
+		dbIDs[fwd.ID] = true
+	}
+
+	// 查找需要启动的（数据库有，内存没有）
+	for _, fwd := range dbForwards {
+		s.mu.RLock()
+		_, exists := s.forwards[fwd.ID]
+		s.mu.RUnlock()
+
+		if !exists {
+			zap.L().Info("Starting new forward from database",
+				zap.String("id", fwd.ID),
+				zap.String("type", string(fwd.Type)))
+
+			// 在goroutine中启动（不阻塞sync循环）
+			go func(f db.Forward) {
+				if err := s.startForward(&f); err != nil {
+					zap.L().Error("Failed to start forward",
+						zap.String("id", f.ID),
+						zap.Error(err))
+					s.updateStatus(f.ID, "error", err.Error())
+				}
+			}(fwd)
+		}
+	}
+
+	// 查找需要停止的（内存有，数据库没有）
+	s.mu.Lock()
+	for id, wrapper := range s.forwards {
+		if !dbIDs[id] {
+			zap.L().Info("Stopping deleted forward",
+				zap.String("id", id))
+
+			delete(s.forwards, id)
+
+			// 异步停止（不阻塞sync循环）
+			go func(w ForwardWrapper, forwardID string) {
+				s.stopWrapper(w)
+				zap.L().Info("Forward stopped and cleaned up",
+					zap.String("id", forwardID))
+			}(wrapper, id)
+		}
+	}
+	s.mu.Unlock()
+
+	// 查找需要重建的（状态为StatusError）
+	// NOTE: 收集需要重建的forwards，释放锁后再调用shouldRebuild()避免死锁
+	var errorForwards []string
+	var errorForwardWrappers []ForwardWrapper
+
+	s.mu.RLock()
+	for id, wrapper := range s.forwards {
+		var status forwarding.ForwardStatus
+		switch wrapper.Type {
+		case db.LocalListenToRemote:
+			if wrapper.LocalListenToRemote != nil {
+				status = wrapper.LocalListenToRemote.Status()
+			}
+		case db.RemoteListenToLocal:
+			if wrapper.RemoteListenToLocal != nil {
+				status = wrapper.RemoteListenToLocal.Status()
+			}
+		case db.RemoteListenToRemote:
+			if wrapper.RemoteListenToRemote != nil {
+				status = wrapper.RemoteListenToRemote.Status()
+			}
+		}
+
+		// Debug logging for all forwards
+		zap.L().Debug("Sync: Checking forward status",
+			zap.String("id", id),
+			zap.String("type", string(wrapper.Type)),
+			zap.Int("status", int(status)),
+			zap.Int("StatusError", int(forwarding.StatusError)),
+			zap.Bool("status_equals_StatusError", status == forwarding.StatusError))
+
+		if status == forwarding.StatusError {
+			// 收集需要重建的forward，稍后处理
+			errorForwards = append(errorForwards, id)
+			errorForwardWrappers = append(errorForwardWrappers, wrapper)
+		}
+	}
+	s.mu.RUnlock()
+
+	// 现在可以安全调用shouldRebuild()，因为没有持有锁
+	for i := range errorForwards {
+		id := errorForwards[i]
+		wrapper := errorForwardWrappers[i]
+
+		zap.L().Info("Detected StatusError, checking rebuild",
+			zap.String("id", id))
+
+		// Check if we should rebuild based on exponential backoff
+		shouldRebuild, nextRebuildIn := s.shouldRebuild(id)
+
+		if !shouldRebuild {
+			zap.L().Debug("Skipping rebuild due to exponential backoff",
+				zap.String("id", id),
+				zap.Duration("next_rebuild_in", nextRebuildIn),
+				zap.Int("consecutive_failures", s.consecutiveFailures[id]))
+			continue
+		}
+
+		zap.L().Info("Detected StatusError, triggering rebuild",
+			zap.String("id", id),
+			zap.Int("consecutive_failures", s.consecutiveFailures[id]))
+
+		// 同步重建
+		s.rebuildErrorForward(id, wrapper)
+	}
+
+	zap.L().Debug("Sync: Completed sync",
+		zap.Duration("duration", time.Since(startTime)),
+		zap.Int("total_db_forwards", len(dbForwards)),
+		zap.Int("active_forwards", len(s.forwards)))
+}
+
+// CreateForward creates a new forward (只操作数据库，由sync循环负责启动)
+func (s *ForwardService) CreateForward(fwd *db.Forward) error {
+	// Validate addresses
+	_, _, err := util.ParseAddress(fwd.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("invalid listen_addr: %w", err)
+	}
+
+	_, _, err = util.ParseAddress(fwd.ServiceAddr)
+	if err != nil {
+		return fmt.Errorf("invalid service_addr: %w", err)
+	}
+
+	// Validate
+	if fwd.Type == db.RemoteListenToRemote && fwd.MaxConns != 0 {
+		// InlineForwardOrchestrator doesn't support maxConns
+		return fmt.Errorf("inline forward does not support maxConns parameter")
+	}
+
+	// Save to database (快速操作，~5ms)
+	if err := s.db.CreateForward(fwd); err != nil {
+		return fmt.Errorf("failed to create forward: %w", err)
+	}
+
+	zap.L().Info("Forward created in database",
+		zap.String("id", fwd.ID),
+		zap.String("type", string(fwd.Type)),
+		zap.String("listen_host", fwd.ListenHost),
+		zap.String("listen_addr", fwd.ListenAddr),
+		zap.String("service_host", fwd.ServiceHost),
+		zap.String("service_addr", fwd.ServiceAddr))
+
+	// sync循环会在5秒内检测到新记录并启动
+	return nil
+}
+
+// DeleteForward deletes a forward (只操作数据库，由sync循环负责停止)
+func (s *ForwardService) DeleteForward(id string) error {
+	// Delete from database (快速操作，~5ms)
+	if err := s.db.DeleteForward(id); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrForwardNotFound
+		}
+		return fmt.Errorf("failed to delete forward: %w", err)
+	}
+
+	// Delete status
+	if err := s.db.DeleteStatus(id); err != nil {
+		zap.L().Warn("Failed to delete status", zap.String("id", id), zap.Error(err))
+	}
+
+	zap.L().Info("Forward deleted from database", zap.String("id", id))
+
+	// sync循环会在5秒内检测到记录已删除并停止
+	return nil
+}
+
+// GetForward retrieves a forward
+func (s *ForwardService) GetForward(id string) (*db.Forward, error) {
+	forward, err := s.db.GetForward(id)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrForwardNotFound
+		}
+		return nil, err
+	}
+	return forward, nil
+}
+
+// ListForwards lists all forwards
+func (s *ForwardService) ListForwards() ([]db.Forward, error) {
+	return s.db.ListForwards()
+}
+
+// GetStatus retrieves the status of a forward
+func (s *ForwardService) GetStatus(id string) (*db.ForwardStatus, error) {
+	status, err := s.db.GetStatus(id)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrStatusNotFound
+		}
+		return nil, err
+	}
+	return status, nil
+}
+
+// ListStatuses lists all forward statuses
+func (s *ForwardService) ListStatuses() ([]db.ForwardStatus, error) {
+	return s.db.ListStatuses()
+}
+
+// startForward starts a single forward
+func (s *ForwardService) startForward(fwd *db.Forward) error {
+	zap.L().Info("Starting forward",
+		zap.String("type", string(fwd.Type)),
+		zap.String("listen_host", fwd.ListenHost),
+		zap.String("listen_addr", fwd.ListenAddr),
+		zap.String("service_host", fwd.ServiceHost),
+		zap.String("service_addr", fwd.ServiceAddr))
+
+	// Parse listen address
+	listenIP, listenPort, err := util.ParseAddress(fwd.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("invalid listen_addr: %w", err)
+	}
+
+	// Parse service address (servicePort used by RemoteListenToRemote)
+	_, servicePort, err := util.ParseAddress(fwd.ServiceAddr)
+	if err != nil {
+		return fmt.Errorf("invalid service_addr: %w", err)
+	}
+
+	// Resolve listen_host to get SSH hops
+	listenHops, err := s.getHopsForHost(fwd.ListenHost)
+	if err != nil {
+		return fmt.Errorf("failed to resolve listen_host: %w", err)
+	}
+
+	// For local_listen_to_remote and remote_listen_to_remote, also need service_host hops
+	var serviceHops []*tunnel.HopConfig
+	if fwd.Type == db.LocalListenToRemote || fwd.Type == db.RemoteListenToRemote {
+		serviceHops, err = s.getHopsForHost(fwd.ServiceHost)
+		if err != nil {
+			return fmt.Errorf("failed to resolve service_host: %w", err)
+		}
+	}
+
+	// Build bind address string
+	bindAddr := fmt.Sprintf("%s:%d", listenIP, listenPort)
+
+	var wrapper ForwardWrapper
+	var forwardImpl forwarding.Forward
+
+	switch fwd.Type {
+	case db.LocalListenToRemote:
+		// For SSH -L forwarding, use the full service address from database
+		localFwd := forwarding.NewLocalListenToRemote(
+			bindAddr,        // Full bind address (e.g., "127.0.0.1:8888")
+			fwd.ServiceAddr, // Full service address (e.g., "127.0.0.1:8888" or "192.168.1.100:8888")
+			fwd.ID,
+			s.db,
+			serviceHops,
+		)
+		forwardImpl = localFwd
+		wrapper = ForwardWrapper{
+			Type:                db.LocalListenToRemote,
+			LocalListenToRemote: localFwd,
+		}
+
+	case db.RemoteListenToLocal:
+		remoteFwd := forwarding.NewRemoteListenToLocal(
+			bindAddr,        // Full bind address (e.g., "127.0.0.1:8888")
+			fwd.ServiceAddr, // Full service address (e.g., "127.0.0.1:8888" or "192.168.1.100:8888")
+			fwd.ID,
+			s.db,
+			listenHops,
+		)
+		forwardImpl = remoteFwd
+		wrapper = ForwardWrapper{
+			Type:                db.RemoteListenToLocal,
+			RemoteListenToLocal: remoteFwd,
+		}
+
+	case db.RemoteListenToRemote:
+		relayFwd := forwarding.NewRemoteListenToRemote(
+			fwd.ListenAddr, // Full listen address (e.g., "127.0.0.1:11434")
+			fwd.ListenHost, // SSH hostname (e.g., "vmr.u24")
+			listenPort,     // Port number
+			listenHops,
+			fwd.ServiceAddr, // Full service address (e.g., "127.0.0.1:11434")
+			fwd.ServiceHost, // SSH hostname (e.g., "dc4")
+			servicePort,     // Port number
+			serviceHops,
+			fwd.ID,
+			s.db,
+			fwd.MaxConns,
+		)
+		forwardImpl = relayFwd
+		wrapper = ForwardWrapper{
+			Type:                 db.RemoteListenToRemote,
+			RemoteListenToRemote: relayFwd,
+		}
+
+	default:
+		return fmt.Errorf("unknown forward type: %s", fwd.Type)
+	}
+
+	// Create context for this forward
+	ctx, cancel := context.WithCancel(s.ctx)
+	wrapper.ctx = ctx
+	wrapper.cancel = cancel
+
+	// Start forward
+	if err := forwardImpl.Start(ctx); err != nil {
+		zap.L().Error("Failed to start forward, cleaning up resources",
+			zap.String("id", fwd.ID),
+			zap.String("type", string(fwd.Type)),
+			zap.Error(err))
+
+		// CRITICAL: Must call Stop() to cleanup resources properly
+		// cancel() alone is not enough - it doesn't wait for goroutines to exit
+		// Stop() will:
+		// 1. Cancel context to trigger cleanup
+		// 2. Wait for all goroutines (acceptLoop, healthCheck, cleanupMonitor) to exit
+		// 3. Ensure all resources are released
+		if stopErr := forwardImpl.Stop(); stopErr != nil {
+			zap.L().Error("Error cleaning up failed forward",
+				zap.String("id", fwd.ID),
+				zap.Error(stopErr))
+		}
+
+		return fmt.Errorf("failed to start forward: %w", err)
+	}
+
+	// Store in map
+	s.mu.Lock()
+	s.forwards[fwd.ID] = wrapper
+	s.mu.Unlock()
+
+	// Update status
+	s.updateStatus(fwd.ID, "running", "")
+
+	zap.L().Info("Forward started",
+		zap.String("id", fwd.ID),
+		zap.String("type", string(fwd.Type)))
+
+	return nil
+}
+
+// stopWrapper stops a forward wrapper
+func (s *ForwardService) stopWrapper(wrapper ForwardWrapper) {
+	// Cancel context
+	if wrapper.cancel != nil {
+		wrapper.cancel()
+	}
+
+	// Stop forward
+	var err error
+	switch wrapper.Type {
+	case db.RemoteListenToRemote:
+		if wrapper.RemoteListenToRemote != nil {
+			err = wrapper.RemoteListenToRemote.Stop()
+		}
+	case db.LocalListenToRemote:
+		if wrapper.LocalListenToRemote != nil {
+			err = wrapper.LocalListenToRemote.Stop()
+		}
+	case db.RemoteListenToLocal:
+		if wrapper.RemoteListenToLocal != nil {
+			err = wrapper.RemoteListenToLocal.Stop()
+		}
+	}
+
+	if err != nil {
+		zap.L().Warn("Error stopping forward", zap.Error(err))
+	}
+}
+
+// shouldRebuild checks if a forward should be rebuilt based on exponential backoff
+//
+// Returns:
+// - shouldRebuild: true if rebuild should proceed now
+// - nextRebuildIn: duration until next rebuild is allowed (0 if shouldRebuild is true)
+//
+// Exponential backoff formula:
+//
+//	interval = min(base * 2^failures, maxBackoff)
+//
+// Examples:
+//
+//	Failure 0: 1s   (1 * 2^0 = 1s)
+//	Failure 1: 2s   (1 * 2^1 = 2s)
+//	Failure 2: 4s   (1 * 2^2 = 4s)
+//	Failure 3: 8s   (1 * 2^3 = 8s)
+//	Failure 4: 16s  (1 * 2^4 = 16s)
+//	Failure 5: 32s  (1 * 2^5 = 32s)
+//	Failure 6: 64s  (1 * 2^6 = 64s)
+//	Failure 7+: 120s (max)
+func (s *ForwardService) shouldRebuild(forwardID string) (shouldRebuild bool, nextRebuildIn time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	failures := s.consecutiveFailures[forwardID]
+	lastTime, hasLastTime := s.lastRebuildTime[forwardID]
+
+	// Calculate backoff interval using exponential formula
+	backoffInterval := s.calculateBackoff(failures)
+
+	// If never rebuilt before, allow immediately
+	if !hasLastTime {
+		return true, 0
+	}
+
+	// Check if enough time has passed since last rebuild
+	elapsed := time.Since(lastTime)
+	if elapsed >= backoffInterval {
+		return true, 0
+	}
+
+	// Not enough time passed, calculate remaining wait time
+	nextRebuildIn = backoffInterval - elapsed
+	return false, nextRebuildIn
+}
+
+// calculateBackoff calculates exponential backoff interval
+func (s *ForwardService) calculateBackoff(failures int) time.Duration {
+	if failures == 0 {
+		return s.baseBackoff
+	}
+
+	// Exponential backoff: base * 2^failures
+	interval := s.baseBackoff * time.Duration(1<<uint(failures))
+
+	// Cap at max backoff
+	if interval > s.maxBackoff {
+		interval = s.maxBackoff
+	}
+
+	return interval
+}
+
+// recordRebuildFailure records a rebuild failure (increments consecutive failure counter)
+func (s *ForwardService) recordRebuildFailure(forwardID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.consecutiveFailures[forwardID]++
+	s.lastRebuildTime[forwardID] = time.Now()
+
+	failures := s.consecutiveFailures[forwardID]
+	backoff := s.calculateBackoff(failures)
+
+	zap.L().Warn("Recorded rebuild failure",
+		zap.String("id", forwardID),
+		zap.Int("consecutive_failures", failures),
+		zap.Duration("next_backoff", backoff))
+}
+
+// recordRebuildSuccess records a rebuild success (resets consecutive failure counter)
+func (s *ForwardService) recordRebuildSuccess(forwardID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	delete(s.consecutiveFailures, forwardID)
+	delete(s.lastRebuildTime, forwardID)
+
+	zap.L().Info("Rebuild successful, reset failure counter",
+		zap.String("id", forwardID))
+}
+
+// rebuildErrorForward rebuilds a forward that has StatusError
+func (s *ForwardService) rebuildErrorForward(forwardID string, wrapper ForwardWrapper) {
+	// Record rebuild start time for backoff calculation
+	s.mu.Lock()
+	s.lastRebuildTime[forwardID] = time.Now()
+	s.mu.Unlock()
+
+	zap.L().Info("Rebuilding error forward",
+		zap.String("id", forwardID),
+		zap.Int("consecutive_failures", s.consecutiveFailures[forwardID]))
+
+	// Step 1: Delete from forwards map
+	s.mu.Lock()
+	delete(s.forwards, forwardID)
+	s.mu.Unlock()
+
+	// Step 2: Stop the old forward (cleanup resources)
+	s.stopWrapper(wrapper)
+	zap.L().Info("Old forward stopped",
+		zap.String("id", forwardID))
+
+	// Step 3: Get forward config from database
+	dbForward, err := s.db.GetForward(forwardID)
+	if err != nil {
+		zap.L().Error("Failed to get forward from database for rebuild",
+			zap.String("id", forwardID),
+			zap.Error(err))
+		// Record failure - will trigger exponential backoff
+		s.recordRebuildFailure(forwardID)
+		return
+	}
+
+	// Step 4: Start new forward with fast retry for rebuild scenario
+	// Rebuild scenario requires faster retry than initial startup
+	maxRetries := 10              // 最多重试10次
+	retryDelay := 3 * time.Second // 每次重试间隔3秒
+
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		if attempt > 0 {
+			zap.L().Info("Retrying rebuild",
+				zap.String("id", forwardID),
+				zap.Int("attempt", attempt+1),
+				zap.Duration("delay", retryDelay))
+			time.Sleep(retryDelay)
+		}
+
+		if err := s.startForward(dbForward); err != nil {
+			if attempt == maxRetries-1 {
+				// All retries failed
+				zap.L().Error("Failed to rebuild forward after all retries",
+					zap.String("id", forwardID),
+					zap.Int("attempts", maxRetries),
+					zap.Error(err))
+				s.updateStatus(forwardID, "error", err.Error())
+
+				// Record failure - will trigger exponential backoff for next rebuild attempt
+				s.recordRebuildFailure(forwardID)
+				return
+			}
+			// Continue to next retry
+			continue
+		}
+
+		// Rebuild successful
+		zap.L().Info("Forward rebuilt successfully",
+			zap.String("id", forwardID),
+			zap.Int("attempts", attempt+1))
+
+		// Record success - resets consecutive failure counter
+		s.recordRebuildSuccess(forwardID)
+		return
+	}
+}
+
+// updateStatus updates the status of a forward in database
+func (s *ForwardService) updateStatus(forwardID, status, errorMsg string) {
+	forwardStatus := &db.ForwardStatus{
+		ForwardID:     forwardID,
+		Status:        status,
+		LastHeartbeat: time.Now(),
+		ErrorMessage:  errorMsg,
+	}
+
+	if err := s.db.CreateOrUpdateStatus(forwardStatus); err != nil {
+		zap.L().Error("Failed to update status",
+			zap.String("forward_id", forwardID),
+			zap.Error(err))
+	}
+}
+
+// convertToHopConfigPtrs converts slice of HopConfig to slice of pointers
+func convertToHopConfigPtrs(hops []*tunnel.HopConfig) []*tunnel.HopConfig {
+	return hops
+}
+
+// getHopsForHost resolves a hostname to SSH hop chain
+// Returns empty slice for "local" (no SSH hops needed)
+func (s *ForwardService) getHopsForHost(hostname string) ([]*tunnel.HopConfig, error) {
+	if hostname == "local" {
+		return []*tunnel.HopConfig{}, nil
+	}
+
+	hops, err := forwarding.BuildHopChainFromSSHConfig(hostname)
+	if err != nil {
+		return nil, err
+	}
+
+	return hops, nil
+}

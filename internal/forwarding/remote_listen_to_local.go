@@ -1,0 +1,472 @@
+package forwarding
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/hallelujah-shih/ssh-multihop/internal/db"
+	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/tunnel"
+	"go.uber.org/zap"
+	"golang.org/x/crypto/ssh"
+)
+
+// RemoteListenToLocal implements SSH -R: local service → remote listen
+//
+// Example: ssh -R 127.0.0.1:8888:127.0.0.1:8888 vmr.u24
+//
+// Listens on remote port via SSH server and forwards connections to local service.
+//
+// Simplified design:
+// - Only handles connection and health checking
+// - On health check failure: sets database status to error and cleans up resources
+// - No retry/rebuild logic (managed by ForwardService)
+type RemoteListenToLocal struct {
+	// Remote bind address (address to listen on SSH server)
+	remoteBindAddr string
+	// Local target
+	localAddr string // Full local service address (e.g., "127.0.0.1:11434")
+	localHost string
+	localPort int
+	forwardID string // For database status updates
+
+	// Database for status updates
+	db *db.Database
+
+	// Internal state
+	status      ForwardStatus
+	statusMu    sync.RWMutex
+	listener    net.Listener
+	cancelFunc  context.CancelFunc
+	wg          sync.WaitGroup
+	ctx         context.Context
+	cleanupOnce sync.Once // Ensure resources are only cleaned up once
+
+	// Connection management
+	hopChain    []*tunnel.HopConfig
+	connCleanup CleanupFunc
+	sshClient   *ssh.Client
+
+	// UDS support - when set, dial UDS instead of TCP
+	udsPath string
+
+	// Health monitoring
+	healthCheckInterval time.Duration
+	healthCheckTicker   *time.Ticker
+	healthCheckDone     chan struct{}
+}
+
+// NewRemoteListenToLocal creates a new remote forward
+//
+// remoteBindAddr: remote address to listen on (e.g., "127.0.0.1:8888")
+// localAddr: full local service address (e.g., "127.0.0.1:8888" or "192.168.1.100:8888")
+// forwardID: unique identifier for database status updates
+// db: database for status updates
+// hopChain: SSH hops to traverse
+func NewRemoteListenToLocal(remoteBindAddr, localAddr string, forwardID string, db *db.Database, hopChain []*tunnel.HopConfig) *RemoteListenToLocal {
+	return &RemoteListenToLocal{
+		remoteBindAddr:      remoteBindAddr,
+		localAddr:           localAddr,
+		forwardID:           forwardID,
+		db:                  db,
+		hopChain:            hopChain,
+		status:              StatusStopped,
+		healthCheckInterval: 15 * time.Second,
+		healthCheckDone:     make(chan struct{}),
+	}
+}
+
+// String returns a string representation
+func (rf *RemoteListenToLocal) String() string {
+	return fmt.Sprintf("RemoteListenToLocal[%s → %s:%d]", rf.remoteBindAddr, rf.localHost, rf.localPort)
+}
+
+// Type returns RemoteListenToLocal
+func (rf *RemoteListenToLocal) Type() string {
+	return "remote_listen_to_local"
+}
+
+// Status returns the current status
+func (rf *RemoteListenToLocal) Status() ForwardStatus {
+	rf.statusMu.RLock()
+	defer rf.statusMu.RUnlock()
+	return rf.status
+}
+
+// setStatus updates the status
+func (rf *RemoteListenToLocal) setStatus(status ForwardStatus) {
+	rf.statusMu.Lock()
+	defer rf.statusMu.Unlock()
+	rf.status = status
+}
+
+// setErrorStatus sets database status to error
+func (rf *RemoteListenToLocal) setErrorStatus(errorMsg string) {
+	rf.setStatus(StatusError)
+
+	if rf.db != nil && rf.forwardID != "" {
+		forwardStatus := &db.ForwardStatus{
+			ForwardID:     rf.forwardID,
+			Status:        "error",
+			LastHeartbeat: time.Now(),
+			ErrorMessage:  errorMsg,
+		}
+
+		if err := rf.db.CreateOrUpdateStatus(forwardStatus); err != nil {
+			zap.L().Error("Failed to update error status in database",
+				zap.String("forward_id", rf.forwardID),
+				zap.Error(err))
+		} else {
+			zap.L().Info("Set database status to error",
+				zap.String("forward_id", rf.forwardID),
+				zap.String("error", errorMsg))
+		}
+	}
+}
+
+// SetUDSPath sets the Unix Domain Socket path for the local connection
+// When set, the forward will dial UDS instead of TCP
+func (rf *RemoteListenToLocal) SetUDSPath(udsPath string) {
+	rf.udsPath = udsPath
+}
+
+// Start begins listening on remote via SSH and forwarding to local
+// This method blocks until the forward is stopped or an error occurs.
+// On error, sets database status to error and cleans up resources.
+func (rf *RemoteListenToLocal) Start(ctx context.Context) error {
+	rf.setStatus(StatusStopped)
+
+	// Create cancellable context
+	innerCtx, cancel := context.WithCancel(ctx)
+	rf.ctx = innerCtx
+	rf.cancelFunc = cancel
+	defer func() {
+		if rf.Status() != StatusRunning {
+			// Failed to start, set database status to error
+			rf.setErrorStatus("failed to start")
+		}
+	}()
+
+	// Establish SSH connections
+	zap.L().Info("Establishing SSH connections for remote forward",
+		zap.String("remote_bind", rf.remoteBindAddr),
+		zap.String("local", fmt.Sprintf("%s:%d", rf.localHost, rf.localPort)))
+
+	sshClient, connCleanup, err := establishSSHConnection(rf.hopChain)
+	if err != nil {
+		zap.L().Error("SSH connection failed",
+			zap.String("forward", rf.String()),
+			zap.Error(err))
+		return fmt.Errorf("failed to establish SSH connection: %w", err)
+	}
+
+	// Request remote forwarding via SSH TCP/IP forward
+	// This creates a listener on the remote SSH server
+	listener, err := sshClient.Listen("tcp", rf.remoteBindAddr)
+	if err != nil {
+		connCleanup()
+		zap.L().Error("Failed to listen on remote",
+			zap.String("forward", rf.String()),
+			zap.String("remote_bind", rf.remoteBindAddr),
+			zap.Error(err))
+		return fmt.Errorf("failed to create remote listener: %w", err)
+	}
+
+	// Success! Store resources and start forward
+	rf.sshClient = sshClient
+	rf.connCleanup = connCleanup
+	rf.listener = listener
+
+	// CRITICAL: Setup deferred cleanup for partially initialized resources
+	// If anything fails after this point (before goroutines start), ensure cleanup
+	// Use cleanupOnce to avoid double-cleanup if Stop() is also called
+	defer func() {
+		if rf.Status() != StatusRunning {
+			// Trigger unified cleanup if we haven't reached Running status
+			// cleanupOnce ensures cleanup only runs once, even if Stop() was also called
+			rf.cleanupOnce.Do(func() {
+				zap.L().Warn("Cleaning up partially initialized remote forward",
+					zap.String("forward", rf.String()))
+
+				// Stop health monitoring if it was started
+				if rf.healthCheckDone != nil {
+					close(rf.healthCheckDone)
+				}
+				if rf.healthCheckTicker != nil {
+					rf.healthCheckTicker.Stop()
+				}
+
+				// Close SSH connection FIRST (will auto-cleanup remote listener)
+				if rf.connCleanup != nil {
+					zap.L().Info("Closing SSH connection (will auto-cleanup remote listener)",
+						zap.String("forward", rf.String()))
+					rf.connCleanup()
+				}
+
+				// Close local listener object (no-op if SSH already closed it)
+				if rf.listener != nil {
+					rf.listener.Close()
+				}
+
+				zap.L().Info("Partial cleanup complete",
+					zap.String("forward", rf.String()))
+			})
+		}
+	}()
+
+	zap.L().Info("Remote forward listening",
+		zap.String("forward", rf.String()),
+		zap.String("remote_bind", rf.remoteBindAddr))
+
+	rf.setStatus(StatusRunning)
+
+	// Start health monitoring
+	rf.startHealthMonitoring(innerCtx)
+
+	// Start accept loop
+	rf.wg.Add(1) // Add acceptLoop to WaitGroup
+	go rf.acceptLoop(innerCtx)
+
+	return nil
+}
+
+// acceptLoop accepts connections from remote and forwards them to local
+func (rf *RemoteListenToLocal) acceptLoop(ctx context.Context) {
+	defer rf.wg.Done()
+
+	// Track if acceptLoop exits due to error (not normal shutdown)
+	exitedWithError := false
+	defer func() {
+		// CRITICAL: If acceptLoop exits unexpectedly, set error status
+		// This triggers ForwardService to rebuild the forward
+		if exitedWithError && rf.Status() == StatusRunning {
+			zap.L().Error("Accept loop exited unexpectedly due to error",
+				zap.String("forward", rf.String()))
+			rf.setErrorStatus("accept loop failed unexpectedly")
+		}
+	}()
+
+	for {
+		// Check context before blocking accept
+		select {
+		case <-ctx.Done():
+			zap.L().Info("Accept loop stopped by context",
+				zap.String("forward", rf.String()))
+			return
+		default:
+		}
+
+		// Direct accept (SSH listener may not support deadline)
+		conn, err := rf.listener.Accept()
+		if err != nil {
+			// Check if context was canceled
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+
+			// Real error - mark as error exit
+			exitedWithError = true
+			// Log error (ignore "use of closed network connection" during cleanup)
+			if err.Error() != "use of closed network connection" {
+				zap.L().Error("Accept error",
+					zap.String("forward", rf.String()),
+					zap.Error(err))
+			}
+			return
+		}
+
+		// Handle connection
+		rf.wg.Add(1)
+		go func() {
+			defer rf.wg.Done()
+			rf.handleConnection(conn)
+		}()
+	}
+}
+
+// handleConnection forwards a single connection from remote to local
+func (rf *RemoteListenToLocal) handleConnection(remoteConn net.Conn) {
+	defer remoteConn.Close()
+
+	zap.L().Info("Remote connection accepted",
+		zap.String("remote_addr", remoteConn.RemoteAddr().String()),
+		zap.String("remote_local", remoteConn.LocalAddr().String()))
+
+	// Dial local service
+	var localConn net.Conn
+	var err error
+	localDesc := ""
+
+	if rf.udsPath != "" {
+		// Use Unix Domain Socket
+		localDesc = fmt.Sprintf("unix://%s", rf.udsPath)
+		zap.L().Info("Dialing local UDS",
+			zap.String("uds_path", rf.udsPath))
+		localConn, err = net.Dial("unix", rf.udsPath)
+		if err != nil {
+			zap.L().Error("Failed to dial local UDS",
+				zap.String("uds_path", rf.udsPath),
+				zap.Error(err))
+			return
+		}
+	} else {
+		// Use TCP - use localAddr from database instead of assembling from host+port
+		localDesc = rf.localAddr
+		zap.L().Info("Dialing local service",
+			zap.String("local_addr", localDesc))
+		localConn, err = net.Dial("tcp", localDesc)
+		if err != nil {
+			zap.L().Error("Failed to dial local service",
+				zap.String("local", localDesc),
+				zap.Error(err))
+			return
+		}
+	}
+	defer localConn.Close()
+
+	zap.L().Info("Local connection established",
+		zap.String("local", localDesc),
+		zap.String("local_remote", localConn.RemoteAddr().String()))
+
+	// Bidirectional forwarding
+	zap.L().Info("Starting bidirectional forwarding",
+		zap.String("remote", remoteConn.RemoteAddr().String()),
+		zap.String("local", localDesc))
+
+	// Start forwarding using utility
+	if err := bidirectionalCopy(remoteConn, localConn); err != nil {
+		zap.L().Info("Forwarding stopped",
+			zap.String("error", err.Error()))
+	} else {
+		zap.L().Info("Forwarding completed successfully")
+	}
+}
+
+// Stop stops the remote forward and cleans up all resources
+// copyWithContext ensures handlers exit quickly when context is canceled
+//
+// ⚠️ CRITICAL: StatusStopped means "user manually stopped, DO NOT rebuild"
+// - Health check failures should NOT call Stop() - they keep StatusError for rebuild
+// - Only user-initiated stop actions should call Stop()
+// - See startHealthMonitoring() for error handling (cleans resources without Stop())
+func (rf *RemoteListenToLocal) Stop() error {
+	zap.L().Info("Stopping remote forward",
+		zap.String("forward", rf.String()))
+
+	rf.setStatus(StatusStopped)
+
+	// Use sync.Once to ensure cleanup only happens once
+	rf.cleanupOnce.Do(func() {
+		// Step 1: Stop health monitoring first
+		if rf.healthCheckDone != nil {
+			close(rf.healthCheckDone)
+		}
+		if rf.healthCheckTicker != nil {
+			rf.healthCheckTicker.Stop()
+		}
+
+		// Step 2: Cancel context to unblock all goroutines
+		if rf.cancelFunc != nil {
+			rf.cancelFunc()
+		}
+
+		// Step 3: Close listener to stop accepting new connections
+		if rf.listener != nil {
+			rf.listener.Close()
+		}
+
+		// Step 4: Close SSH connections (this will unblock dial operations)
+		if rf.connCleanup != nil {
+			rf.connCleanup()
+		}
+
+		// Step 5: Wait for all connection handlers to finish
+		rf.wg.Wait()
+	})
+
+	zap.L().Info("Remote forward stopped",
+		zap.String("forward", rf.String()))
+
+	return nil
+}
+
+// HealthCheck checks if the forward is healthy
+func (rf *RemoteListenToLocal) HealthCheck() error {
+	if rf.Status() != StatusRunning {
+		return fmt.Errorf("forward not running (status: %s)", rf.Status())
+	}
+
+	// Check if listener is still active
+	if rf.listener == nil {
+		return fmt.Errorf("listener is nil")
+	}
+
+	// Check if SSH client is still connected
+	if rf.sshClient == nil {
+		return fmt.Errorf("SSH client is nil")
+	}
+
+	// Send keepalive to check connection
+	_, _, err := rf.sshClient.SendRequest("keepalive@openssh.com", true, nil)
+	if err != nil {
+		return fmt.Errorf("SSH connection check failed: %w", err)
+	}
+
+	// Note: For RemoteListenToLocal, the listener is on the remote SSH server
+	// We cannot directly test it through sshClient.Dial()
+	// The SSH keepalive check above is sufficient to detect connection issues
+	// If the remote SSH server restarts, the listener will be invalidated automatically
+
+	return nil
+}
+
+// startHealthMonitoring starts the health monitoring goroutine
+func (rf *RemoteListenToLocal) startHealthMonitoring(ctx context.Context) {
+	rf.wg.Add(1)
+	rf.healthCheckTicker = time.NewTicker(rf.healthCheckInterval)
+
+	go func() {
+		defer rf.wg.Done()
+		defer zap.L().Info("Health monitoring stopped",
+			zap.String("forward", rf.String()))
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-rf.healthCheckDone:
+				return
+			case <-rf.healthCheckTicker.C:
+				if err := rf.HealthCheck(); err != nil {
+					zap.L().Warn("Health check failed, setting error status",
+						zap.String("forward", rf.String()),
+						zap.Error(err))
+
+					// Set database status to error
+					rf.setErrorStatus(err.Error())
+
+					// Stop ticker and cancel context to notify all goroutines to exit
+					// This ensures acceptLoop exits promptly
+					if rf.healthCheckTicker != nil {
+						rf.healthCheckTicker.Stop()
+					}
+					if rf.cancelFunc != nil {
+						rf.cancelFunc()
+					}
+					return
+				}
+			}
+		}
+	}()
+
+	zap.L().Info("Health monitoring started",
+		zap.String("forward", rf.String()),
+		zap.String("interval", rf.healthCheckInterval.String()))
+}
+
+// Removed: attemptRepair, reconnect, and calculateBackoff methods
+// Rebuild logic is now handled by ForwardService
