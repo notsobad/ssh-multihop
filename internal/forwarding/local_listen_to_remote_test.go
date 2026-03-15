@@ -323,3 +323,131 @@ func TestLocalListenToRemote_EmptyHopChain(t *testing.T) {
 		return lf.Status() == StatusError
 	}, 2*time.Second, 100*time.Millisecond)
 }
+
+// TestLocalListenToRemote_CleanupOnFailedStart tests cleanup when Start() fails
+// This verifies resources are cleaned up properly on failures like port conflicts
+func TestLocalListenToRemote_CleanupOnFailedStart(t *testing.T) {
+	// Find free port for testing
+	port, err := findFreePort()
+	require.NoError(t, err)
+	bindAddr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	testDB, err := createTestDB()
+	require.NoError(t, err)
+	defer testDB.Close()
+
+	forwardID := "test-cleanup-failed-start"
+
+	// Create a forward that will fail to connect (invalid SSH config)
+	hopChain := []*tunnel.HopConfig{
+		{
+			Host:         "testhost",
+			HostName:     "invalid-host-that-does-not-exist.example.com",
+			Port:         22,
+			User:         "testuser",
+			IdentityFile: "/nonexistent/key",
+		},
+	}
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+
+	// Attempt to start (will fail during SSH connection)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	startErr := lf.Start(ctx)
+	assert.Error(t, startErr, "Start should fail with invalid SSH config")
+
+	// Wait for error state to be set
+	assert.Eventually(t, func() bool {
+		return lf.Status() == StatusError
+	}, 2*time.Second, 100*time.Millisecond, "Forward should be in error state after failed start")
+
+	// Verify database was updated with error status
+	status, err := testDB.GetStatus(forwardID)
+	require.NoError(t, err, "Should be able to retrieve status from database")
+	assert.Equal(t, "error", status.Status, "Database status should be error")
+	assert.NotEmpty(t, status.ErrorMessage, "Error message should be set in database")
+
+	// Test that we can immediately reuse the port (proves listener was cleaned up)
+	// Create a new forward on the same port
+	lf2 := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-cleanup-reuse-port", testDB, hopChain)
+
+	// This should not fail with "address already in use"
+	// It will fail for SSH connection, but not for port conflict
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel2()
+
+	startErr2 := lf2.Start(ctx2)
+	// The start should fail due to SSH connection, not port binding
+	if startErr2 != nil {
+		assert.NotContains(t, startErr2.Error(), "address already in use",
+			"Port should be available after cleanup")
+		assert.NotContains(t, startErr2.Error(), "bind: address already in use",
+			"Port should be available after cleanup")
+	}
+
+	// Clean up second forward
+	lf2.Stop()
+}
+
+// TestLocalListenToRemote_StopIdempotent tests that calling Stop() multiple times
+// doesn't panic or hang. This verifies the cleanupOnce pattern works correctly.
+func TestLocalListenToRemote_StopIdempotent(t *testing.T) {
+	port, err := findFreePort()
+	require.NoError(t, err)
+	bindAddr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	testDB, err := createTestDB()
+	require.NoError(t, err)
+	defer testDB.Close()
+
+	forwardID := "test-stop-idempotent"
+
+	// Create a forward that will fail (invalid SSH config)
+	hopChain := []*tunnel.HopConfig{
+		{
+			Host:         "testhost",
+			HostName:     "invalid.example.com",
+			Port:         22,
+			User:         "testuser",
+			IdentityFile: "/nonexistent/key",
+		},
+	}
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+
+	// Start (will fail)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	_ = lf.Start(ctx)
+
+	// Wait for error state
+	assert.Eventually(t, func() bool {
+		return lf.Status() == StatusError
+	}, 2*time.Second, 100*time.Millisecond, "Forward should be in error state")
+
+	// Call Stop() multiple times - should not panic or hang
+	// This verifies cleanupOnce ensures cleanup only runs once
+	for i := 0; i < 5; i++ {
+		stopErr := lf.Stop()
+		assert.NoError(t, stopErr, "Stop() should not error on call %d", i+1)
+		assert.Equal(t, StatusStopped, lf.Status(), "Status should be stopped after call %d", i+1)
+	}
+
+	// Verify no goroutines are leaked by checking we can create a new forward on same port
+	lf2 := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-idempotent-reuse", testDB, hopChain)
+
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel2()
+
+	// Should not fail with port conflict
+	startErr2 := lf2.Start(ctx2)
+	if startErr2 != nil {
+		assert.NotContains(t, startErr2.Error(), "address already in use",
+			"Port should be available after multiple Stop() calls")
+	}
+
+	lf2.Stop()
+}
