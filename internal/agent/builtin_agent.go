@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sync"
 
-	agentpkg "github.com/hallelujah-shih/ssh-multihop/internal/agent"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -16,7 +15,7 @@ import (
 // suitable for setuid/setgid scenarios.
 type BuiltInAgent struct {
 	mu           sync.Mutex
-	goAgent      *agentpkg.GoAgent
+	goAgent      *GoAgent
 	initialized  bool
 	ctx          context.Context
 	cancel       context.CancelFunc
