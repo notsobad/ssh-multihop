@@ -302,12 +302,31 @@ func (s *ForwardService) CreateForward(fwd *db.Forward) error {
 		return fmt.Errorf("inline forward does not support maxConns parameter")
 	}
 
-	// Save to database (快速操作，~5ms)
-	if err := s.db.CreateForward(fwd); err != nil {
+	// Use transaction to create both Forward and Status atomically
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		// Create forward record
+		if err := tx.Create(fwd).Error; err != nil {
+			return fmt.Errorf("failed to create forward: %w", err)
+		}
+
+		// Create initial status record
+		forwardStatus := &db.ForwardStatus{
+			ForwardID:     fwd.ID,
+			Status:        "pending",
+			LastHeartbeat: time.Now(),
+		}
+		if err := tx.Create(forwardStatus).Error; err != nil {
+			return fmt.Errorf("failed to create forward status: %w", err)
+		}
+
+		return nil
+	})
+
+	if err != nil {
 		return fmt.Errorf("failed to create forward: %w", err)
 	}
 
-	zap.L().Info("Forward created in database",
+	zap.L().Info("Forward and status created in database",
 		zap.String("id", fwd.ID),
 		zap.String("type", string(fwd.Type)),
 		zap.String("listen_host", fwd.ListenHost),

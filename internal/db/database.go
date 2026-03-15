@@ -115,3 +115,8 @@ func (d *Database) DeleteStatus(forwardID string) error {
 func (d *Database) CleanStatuses() error {
 	return d.db.Exec("DELETE FROM forward_status").Error
 }
+
+// Transaction executes the given function in a database transaction
+func (d *Database) Transaction(fn func(tx *gorm.DB) error) error {
+	return d.db.Transaction(fn)
+}
