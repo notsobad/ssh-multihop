@@ -9,14 +9,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
-	"github.com/hallelujah-shih/ssh-multihop/internal/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,44 +20,7 @@ import (
 // Integration tests for API handlers
 // Run with: go test ./internal/api -tags=integration
 
-func setupIntegrationTest(t *testing.T) (*service.ForwardService, *gin.Engine, string, func()) {
-	// Create temporary database
-	tmpDir, err := os.MkdirTemp("", "api-test-*")
-	require.NoError(t, err)
-	dbPath := filepath.Join(tmpDir, "test.db")
-
-	// Initialize database
-	database, err := db.New(db.Config{Path: dbPath})
-	require.NoError(t, err)
-
-	// Initialize service
-	svc := service.New(database)
-
-	// Start service
-	err = svc.Start()
-	require.NoError(t, err)
-
-	// Create router
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	handlers := New(svc)
-	router.POST("/api/v1/forwards", handlers.CreateForward)
-	router.GET("/api/v1/forwards", handlers.ListForwards)
-	router.GET("/api/v1/forwards/:id", handlers.GetForward)
-	router.DELETE("/api/v1/forwards/:id", handlers.DeleteForward)
-	router.GET("/api/v1/status", handlers.ListStatuses)
-	router.GET("/api/v1/status/:id", handlers.GetStatus)
-	router.GET("/health", handlers.HealthCheck)
-
-	// Cleanup function
-	cleanup := func() {
-		svc.Stop()
-		database.Close()
-		os.RemoveAll(tmpDir)
-	}
-
-	return svc, router, tmpDir, cleanup
-}
+// setupIntegrationTest is defined in testutil.go
 
 // TestIntegration_API_CRUD tests complete CRUD operations
 func TestIntegration_API_CRUD(t *testing.T) {
