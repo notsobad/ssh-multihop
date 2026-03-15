@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -94,6 +95,16 @@ func runDaemon(c *cli.Context) error {
 		return fmt.Errorf("failed to initialize database: %w", err)
 	}
 	defer database.Close()
+
+	// Check if API server port is already in use BEFORE starting any forwards
+	apiAddr := fmt.Sprintf("%s:%d", host, port)
+	conn, err := net.DialTimeout("tcp", apiAddr, 100*time.Millisecond)
+	if err == nil {
+		conn.Close()
+		return fmt.Errorf("API server port %s is already in use by another process", apiAddr)
+	}
+
+	zap.L().Info("API server port is available", zap.String("addr", apiAddr))
 
 	// Initialize service
 	svc := service.New(database)
