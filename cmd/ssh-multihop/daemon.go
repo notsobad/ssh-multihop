@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/hallelujah-shih/ssh-multihop/internal/agent"
 	"github.com/hallelujah-shih/ssh-multihop/internal/api"
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
-	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
-	"github.com/hallelujah-shih/ssh-multihop/internal/utils"
+	"github.com/hallelujah-shih/ssh-multihop/internal/util"
 	"github.com/hallelujah-shih/ssh-multihop/internal/service"
 	"github.com/urfave/cli/v2"
 	"go.uber.org/zap"
@@ -53,9 +53,9 @@ func runDaemon(c *cli.Context) error {
 	port := c.Int("port")
 
 	// Set default db path if not specified
-	// Use utils.UserHomeDir() for setuid/setgid compatibility
+	// Use util.UserHomeDir() for setuid/setgid compatibility
 	if dbPath == "" {
-		homeDir, err := utils.UserHomeDir()
+		homeDir, err := util.UserHomeDir()
 		if err != nil || homeDir == "" {
 			return fmt.Errorf("failed to determine home directory: %w", err)
 		}
@@ -73,7 +73,7 @@ func runDaemon(c *cli.Context) error {
 		zap.String("api_addr", fmt.Sprintf("%s:%d", host, port)))
 
 	// Clean up any orphaned ssh-agent processes from previous crashes
-	if err := connection.CleanupOrphanedAgents(); err != nil {
+	if err := agent.CleanupOrphanedAgents(); err != nil {
 		zap.L().Warn("Failed to clean up orphaned SSH agents",
 			zap.Error(err))
 		// Don't fail - just log warning
@@ -81,7 +81,7 @@ func runDaemon(c *cli.Context) error {
 
 	// Initialize built-in SSH agent early, before any SSH connections
 	// This ensures SSH_AUTH_SOCK is available for all connections
-	if _, err := connection.GetBuiltInAgent(); err != nil {
+	if _, err := agent.GetBuiltInAgent(); err != nil {
 		zap.L().Warn("Failed to initialize built-in SSH agent",
 			zap.Error(err))
 		// Continue anyway - might be able to use external agent or keys
@@ -131,7 +131,7 @@ func runDaemon(c *cli.Context) error {
 		err := <-errCh
 
 		// Clean up built-in SSH agent on graceful shutdown
-		if agent, agentErr := connection.GetBuiltInAgent(); agentErr == nil {
+		if agent, agentErr := agent.GetBuiltInAgent(); agentErr == nil {
 			if stopErr := agent.Stop(); stopErr != nil {
 				zap.L().Warn("Failed to stop built-in SSH agent",
 					zap.Error(stopErr))
@@ -143,7 +143,7 @@ func runDaemon(c *cli.Context) error {
 		if err != nil {
 			zap.L().Error("Server error", zap.Error(err))
 			// Still try to cleanup on error
-			if agent, agentErr := connection.GetBuiltInAgent(); agentErr == nil {
+			if agent, agentErr := agent.GetBuiltInAgent(); agentErr == nil {
 				_ = agent.Stop()
 			}
 			return err

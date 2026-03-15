@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hallelujah-shih/ssh-multihop/internal/utils"
+	"github.com/hallelujah-shih/ssh-multihop/internal/util"
 )
 
 // expandPath expands a file path with tilde (~) and environment variables.
@@ -45,7 +45,7 @@ func expandTilde(path string) (string, error) {
 
 	if len(parts[0]) == 1 {
 		// Just ~, use current user's home directory
-		homeDir, err = utils.UserHomeDir()
+		homeDir, err = util.UserHomeDir()
 		if err != nil {
 			return "", fmt.Errorf("failed to get home directory: %w", err)
 		}

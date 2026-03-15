@@ -58,7 +58,7 @@ func (a *BuiltInAgent) init() error {
 	defer a.mu.Unlock()
 
 	// Create pure Go agent
-	goAgent, err := agentpkg.NewGoAgent()
+	goAgent, err := NewGoAgent()
 	if err != nil {
 		return fmt.Errorf("failed to create Go agent: %w", err)
 	}

@@ -9,8 +9,9 @@ import (
 	"sync"
 	"time"
 
+	agentpkg "github.com/hallelujah-shih/ssh-multihop/internal/agent"
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
-	"github.com/hallelujah-shih/ssh-multihop/internal/utils"
+	"github.com/hallelujah-shih/ssh-multihop/internal/util"
 	agent "github.com/xanzy/ssh-agent"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
@@ -153,9 +154,9 @@ func (b *SSHClientConfigBuilder) buildAuthMethods(hop *tunnel.HopConfig) ([]ssh.
 		// Determine SSH directory to use
 		sshDir := b.sshDir
 		if sshDir == "" {
-			// Use utils.UserHomeDir() for setuidgid compatibility
+			// Use util.UserHomeDir() for setuidgid compatibility
 			// This queries the passwd database based on effective UID
-			homeDir, err := utils.UserHomeDir()
+			homeDir, err := util.UserHomeDir()
 			if err != nil {
 				// Fallback to environment variable (may be wrong in setuidgid)
 				homeDir = os.Getenv("HOME")
@@ -221,7 +222,7 @@ func (b *SSHClientConfigBuilder) trySSHAgent() (ssh.AuthMethod, error) {
 	if !externalAvailable {
 		// Try to initialize built-in agent
 		zap.L().Debug("External SSH agent not available, trying built-in agent")
-		builtInAgent, err := GetBuiltInAgent()
+		builtInAgent, err := agentpkg.GetBuiltInAgent()
 		if err != nil {
 			return nil, fmt.Errorf("ssh-agent not available and built-in agent failed: %w", err)
 		}

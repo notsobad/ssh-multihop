@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/hallelujah-shih/ssh-multihop/internal/utils"
+	"github.com/hallelujah-shih/ssh-multihop/internal/util"
 	"go.uber.org/zap"
 )
 
@@ -28,8 +28,8 @@ func NewUserContext() (*UserContext, error) {
 	uid := os.Getuid()
 	gid := os.Getgid()
 
-	// Get user info using utils.UserHomeDir which queries passwd database by RUID
-	homeDir, err := utils.UserHomeDir()
+	// Get user info using util.UserHomeDir which queries passwd database by RUID
+	homeDir, err := util.UserHomeDir()
 	if err != nil || homeDir == "" {
 		// Fallback to environment variable (may be wrong in setuidgid)
 		homeDir = os.Getenv("HOME")
