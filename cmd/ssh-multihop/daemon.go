@@ -10,8 +10,8 @@ import (
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/api"
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/connection"
-	"github.com/hallelujah-shih/ssh-multihop/internal/pkg/utils"
+	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
+	"github.com/hallelujah-shih/ssh-multihop/internal/utils"
 	"github.com/hallelujah-shih/ssh-multihop/internal/service"
 	"github.com/urfave/cli/v2"
 	"go.uber.org/zap"
