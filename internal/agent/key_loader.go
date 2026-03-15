@@ -82,7 +82,11 @@ func (kl *KeyLoader) tryLoadKey(keyPath string) *agent.AddedKey {
 	}
 
 	// Try to parse without passphrase
-	signer, err := ssh.ParsePrivateKey(keyBytes)
+	// IMPORTANT: Use ParseRawPrivateKey (not ParsePrivateKey) to get the raw
+	// private key object, not a Signer interface. agent.AddedKey.PrivateKey requires
+	// the actual private key type (*rsa.PrivateKey, *ed25519.PrivateKey, etc.)
+	// not a ssh.Signer wrapper.
+	privateKey, err := ssh.ParseRawPrivateKey(keyBytes)
 	if err != nil {
 		// Check if it's a passphrase error
 		if _, ok := err.(*ssh.PassphraseMissingError); ok {
@@ -116,7 +120,7 @@ func (kl *KeyLoader) tryLoadKey(keyPath string) *agent.AddedKey {
 	}
 
 	addedKey := &agent.AddedKey{
-		PrivateKey:       signer, // Use signer directly, it will be unwrapped later
+		PrivateKey:       privateKey, // Raw private key (*rsa.PrivateKey, *ed25519.PrivateKey, etc.)
 		Certificate:      cert,
 		Comment:          filepath.Base(keyPath),
 		LifetimeSecs:     0,
