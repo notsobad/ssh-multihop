@@ -1,4 +1,4 @@
-package connection
+package agent
 
 import (
 	"context"
