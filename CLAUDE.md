@@ -79,21 +79,17 @@ Each type has a dedicated implementation in `internal/forwarding/`:
 ```
 cmd/ssh-multihop/          # Main application entry point
 internal/
+├── agent/                # Built-in SSH agent implementation
 ├── api/                   # REST API handlers and server
+├── config/                # SSH config parser
+├── connection/            # SSH connection management
 ├── db/                    # Database layer (SQLite via GORM)
 ├── forwarding/            # Forward implementations (3 types)
-├── pkg/                   # NOTE: Will be refactored to flat structure
-│   ├── agent/            # Built-in SSH agent implementation
-│   ├── config/           # SSH config parser
-│   ├── connection/       # SSH connection management
-│   ├── tunnel/           # Tunnel planning types
-│   └── utils/            # Utilities (should merge with util/)
 ├── service/              # ForwardService (lifecycle management)
-└── util/                 # Address parsing, SSH helpers
+├── tunnel/               # Tunnel planning types
+└── util/                 # Address parsing, SSH helpers, and user home directory
 docs/                     # Documentation and test scripts
 ```
-
-**Important:** The project has an identified anti-pattern: `internal/pkg/` should be flattened to `internal/` per Go best practices. See `docs/PROJECT_STRUCTURE_REVIEW.md` for details.
 
 ## REST API
 

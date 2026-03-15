@@ -1,5 +1,14 @@
 # 项目结构审查报告
 
+## ✅ REFACTOR COMPLETED (2026-03-15)
+
+The internal structure refactor has been successfully completed:
+- Flattened `internal/pkg/` to `internal/`
+- Merged `internal/pkg/utils` into `internal/util`
+- Moved `builtin_agent.go` to `internal/agent/`
+- Updated all import paths
+- All tests passing
+
 ## 执行摘要
 
 ✅ **已删除：** `migrations/` 目录（不需要）
@@ -265,4 +274,5 @@ internal/
 
 **审查日期：** 2026-03-15
 **审查者：** Claude Code
-**状态：** ⏳ 等待批准执行
+**状态：** ✅ REFACTOR COMPLETED
+**完成日期：** 2026-03-15
