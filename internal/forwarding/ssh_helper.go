@@ -35,7 +35,10 @@ func BuildHopChainFromSSHConfig(targetHost string) ([]*tunnel.HopConfig, error) 
 	}
 
 	// Resolve ProxyJump chain
-	chain := resolveProxyJumpChain(parser, targetHost, nil)
+	chain, err := resolveProxyJumpChain(parser, targetHost, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve ProxyJump chain: %w", err)
+	}
 
 	// Prepend dummy "local" hop (V1's connection manager skips first hop)
 	fullChain := make([]*tunnel.HopConfig, 0, len(chain)+1)
@@ -50,14 +53,14 @@ func BuildHopChainFromSSHConfig(targetHost string) ([]*tunnel.HopConfig, error) 
 }
 
 // resolveProxyJumpChain recursively resolves ProxyJump configuration
-func resolveProxyJumpChain(parser *config.Parser, host string, visited map[string]bool) []*tunnel.HopConfig {
+func resolveProxyJumpChain(parser *config.Parser, host string, visited map[string]bool) ([]*tunnel.HopConfig, error) {
 	if visited == nil {
 		visited = make(map[string]bool)
 	}
 
 	// Detect circular references
 	if visited[host] {
-		panic(fmt.Sprintf("circular ProxyJump reference detected: %s", host))
+		return nil, fmt.Errorf("circular ProxyJump reference detected: %s", host)
 	}
 	visited[host] = true
 
@@ -92,7 +95,7 @@ func resolveProxyJumpChain(parser *config.Parser, host string, visited map[strin
 			hop.Port = 22
 		}
 
-		return []*tunnel.HopConfig{hop}
+		return []*tunnel.HopConfig{hop}, nil
 	}
 
 	// Parse ProxyJump (comma-separated list)
@@ -102,7 +105,10 @@ func resolveProxyJumpChain(parser *config.Parser, host string, visited map[strin
 	var chain []*tunnel.HopConfig
 	for _, jumpHost := range jumps {
 		// Recursively resolve each jump
-		jumpChain := resolveProxyJumpChain(parser, jumpHost, visited)
+		jumpChain, err := resolveProxyJumpChain(parser, jumpHost, visited)
+		if err != nil {
+			return nil, err
+		}
 		chain = append(chain, jumpChain...)
 	}
 
@@ -125,7 +131,7 @@ func resolveProxyJumpChain(parser *config.Parser, host string, visited map[strin
 
 	chain = append(chain, targetHop)
 
-	return chain
+	return chain, nil
 }
 
 // parseProxyJumpList parses a ProxyJump directive into a list of hosts
