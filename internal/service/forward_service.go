@@ -136,15 +136,12 @@ func (s *ForwardService) syncLoop(ctx context.Context) {
 	zap.L().Info("Sync loop started", zap.Duration("interval", s.syncInterval))
 
 	for {
-		zap.L().Debug("Sync loop waiting for ticker or context")
 		select {
 		case <-ctx.Done():
 			zap.L().Warn("Sync loop context cancelled - exiting", zap.Error(ctx.Err()))
 			return
-		case t := <-ticker.C:
-			zap.L().Debug("Sync loop tick triggered", zap.Time("tick_time", t))
+		case <-ticker.C:
 			s.sync()
-			zap.L().Debug("Sync loop completed sync() call")
 		}
 	}
 }
@@ -152,16 +149,13 @@ func (s *ForwardService) syncLoop(ctx context.Context) {
 // sync 同步数据库和内存状态
 func (s *ForwardService) sync() {
 	startTime := time.Now()
-	zap.L().Debug("Sync: Starting sync")
 
 	// 获取数据库中的所有forwards
-	zap.L().Debug("Sync: Listing forwards from database")
 	dbForwards, err := s.db.ListForwards()
 	if err != nil {
 		zap.L().Error("Sync: Failed to list forwards from database", zap.Error(err))
 		return
 	}
-	zap.L().Debug("Sync: Listed forwards", zap.Int("count", len(dbForwards)))
 
 	// 构建数据库ID集合
 	dbIDs := make(map[string]bool)
@@ -233,15 +227,6 @@ func (s *ForwardService) sync() {
 				status = wrapper.RemoteListenToRemote.Status()
 			}
 		}
-
-		// Debug logging for all forwards
-		zap.L().Debug("Sync: Checking forward status",
-			zap.String("id", id),
-			zap.String("type", string(wrapper.Type)),
-			zap.String("status", status.String()),
-			zap.Int("status_code", int(status)),
-			zap.String("error_status", forwarding.StatusError.String()),
-			zap.Bool("needs_rebuild", status == forwarding.StatusError))
 
 		if status == forwarding.StatusError {
 			// 收集需要重建的forward，稍后处理
