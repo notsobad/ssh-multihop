@@ -13,6 +13,8 @@ import (
 )
 
 // createTestService creates a ForwardService with an in-memory database for testing
+//
+//nolint:unused // Used by integration tests with build tag
 func createTestService(t *testing.T) (*service.ForwardService, *db.Database, func()) {
 	// Create temporary database
 	tmpDir, err := os.MkdirTemp("", "api-test-*")
@@ -41,6 +43,8 @@ func createTestService(t *testing.T) (*service.ForwardService, *db.Database, fun
 }
 
 // createTestServer creates a test HTTP server with Gin router and API handlers
+//
+//nolint:unused // Used by integration tests with build tag
 func createTestServer(t *testing.T, svc *service.ForwardService) *gin.Engine {
 	// Create router
 	gin.SetMode(gin.TestMode)
@@ -61,6 +65,8 @@ func createTestServer(t *testing.T, svc *service.ForwardService) *gin.Engine {
 
 // setupIntegrationTest creates a complete test environment with service and server
 // Returns: service, router, tmpDir path, and cleanup function
+//
+//nolint:unused // Used by integration tests with build tag
 func setupIntegrationTest(t *testing.T) (*service.ForwardService, *gin.Engine, string, func()) {
 	svc, _, cleanup := createTestService(t)
 	router := createTestServer(t, svc)

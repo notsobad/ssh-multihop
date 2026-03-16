@@ -51,8 +51,9 @@ fmt:
 vet:
 	go vet ./...
 
-# Run all checks
-check: fmt vet lint test
+# Run all checks (fail fast on any error)
+check:
+	@$(MAKE) fmt && $(MAKE) vet && $(MAKE) lint && $(MAKE) test
 
 # Clean build artifacts
 clean:

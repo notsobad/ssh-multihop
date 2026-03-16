@@ -13,13 +13,21 @@ import (
 func TestDatabase_CreateForwardWithStatus(t *testing.T) {
 	// Create temporary database
 	dbFile := "test_transaction.db"
-	defer os.Remove(dbFile)
+	defer func() {
+		if err := os.Remove(dbFile); err != nil {
+			t.Logf("Failed to remove test database file: %v", err)
+		}
+	}()
 
 	db, err := New(Config{Path: dbFile})
 	if err != nil {
 		t.Fatalf("Failed to create database: %v", err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Logf("Failed to close database: %v", err)
+		}
+	}()
 
 	// Test successful transaction
 	forward := &Forward{
@@ -74,13 +82,21 @@ func TestDatabase_CreateForwardWithStatus(t *testing.T) {
 func TestDatabase_TransactionRollback(t *testing.T) {
 	// Create temporary database
 	dbFile := "test_transaction_rollback.db"
-	defer os.Remove(dbFile)
+	defer func() {
+		if err := os.Remove(dbFile); err != nil {
+			t.Logf("Failed to remove test database file: %v", err)
+		}
+	}()
 
 	db, err := New(Config{Path: dbFile})
 	if err != nil {
 		t.Fatalf("Failed to create database: %v", err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Logf("Failed to close database: %v", err)
+		}
+	}()
 
 	// Test transaction rollback
 	forward := &Forward{
@@ -117,11 +133,19 @@ func TestDatabase_TransactionRollback(t *testing.T) {
 
 	// Test actual rollback scenario
 	db2, err := New(Config{Path: "test_rollback.db"})
-	defer os.Remove("test_rollback.db")
+	defer func() {
+		if err := os.Remove("test_rollback.db"); err != nil {
+			t.Logf("Failed to remove test database file: %v", err)
+		}
+	}()
 	if err != nil {
 		t.Fatalf("Failed to create second database: %v", err)
 	}
-	defer db2.Close()
+	defer func() {
+		if err := db2.Close(); err != nil {
+			t.Logf("Failed to close database: %v", err)
+		}
+	}()
 
 	forward3 := &Forward{
 		ID:          "test-forward-3",

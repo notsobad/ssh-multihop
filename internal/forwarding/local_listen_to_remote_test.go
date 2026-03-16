@@ -21,7 +21,11 @@ func TestLocalListenToRemote_BasicLifecycle(t *testing.T) {
 	// Create test database
 	testDB, err := createTestDB()
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() {
+		if err := testDB.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
+	}()
 
 	// Create forward with invalid SSH config (will fail to connect, but that's OK)
 	forwardID := "test-forward-1"
@@ -73,7 +77,11 @@ func TestLocalListenToRemote_StatusTransitions(t *testing.T) {
 
 	testDB, err := createTestDB()
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() {
+		if err := testDB.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
+	}()
 
 	forwardID := "test-forward-transitions"
 	hopChain := []*tunnel.HopConfig{
@@ -113,7 +121,11 @@ func TestLocalListenToRemote_StatusTransitions(t *testing.T) {
 func TestLocalListenToRemote_String(t *testing.T) {
 	testDB, err := createTestDB()
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() {
+		if err := testDB.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
+	}()
 
 	lf := NewLocalListenToRemote(
 		"127.0.0.1:8888",
@@ -133,7 +145,11 @@ func TestLocalListenToRemote_String(t *testing.T) {
 func TestLocalListenToRemote_Type(t *testing.T) {
 	testDB, err := createTestDB()
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() {
+		if err := testDB.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
+	}()
 
 	lf := NewLocalListenToRemote(
 		"127.0.0.1:8888",
@@ -150,7 +166,11 @@ func TestLocalListenToRemote_Type(t *testing.T) {
 func TestLocalListenToRemote_HealthCheckWhenStopped(t *testing.T) {
 	testDB, err := createTestDB()
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() {
+		if err := testDB.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
+	}()
 
 	lf := NewLocalListenToRemote(
 		"127.0.0.1:8888",
@@ -174,7 +194,11 @@ func TestLocalListenToRemote_ConcurrentStop(t *testing.T) {
 
 	testDB, err := createTestDB()
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() {
+		if err := testDB.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
+	}()
 
 	forwardID := "test-concurrent-stop"
 	hopChain := []*tunnel.HopConfig{
@@ -204,7 +228,7 @@ func TestLocalListenToRemote_ConcurrentStop(t *testing.T) {
 	done := make(chan bool, 10)
 	for i := 0; i < 10; i++ {
 		go func() {
-			lf.Stop()
+			_ = lf.Stop()
 			done <- true
 		}()
 	}
@@ -230,7 +254,11 @@ func TestLocalListenToRemote_DatabaseStatusUpdate(t *testing.T) {
 
 	testDB, err := createTestDB()
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() {
+		if err := testDB.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
+	}()
 
 	forwardID := "test-db-status"
 	hopChain := []*tunnel.HopConfig{
@@ -308,7 +336,11 @@ func TestLocalListenToRemote_EmptyHopChain(t *testing.T) {
 
 	testDB, err := createTestDB()
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() {
+		if err := testDB.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
+	}()
 
 	// Create forward with empty hop chain
 	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-empty-hop", testDB, []*tunnel.HopConfig{})
@@ -334,7 +366,11 @@ func TestLocalListenToRemote_CleanupOnFailedStart(t *testing.T) {
 
 	testDB, err := createTestDB()
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() {
+		if err := testDB.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
+	}()
 
 	forwardID := "test-cleanup-failed-start"
 
@@ -388,7 +424,7 @@ func TestLocalListenToRemote_CleanupOnFailedStart(t *testing.T) {
 	}
 
 	// Clean up second forward
-	lf2.Stop()
+	_ = lf2.Stop()
 }
 
 // TestLocalListenToRemote_StopIdempotent tests that calling Stop() multiple times
@@ -400,7 +436,11 @@ func TestLocalListenToRemote_StopIdempotent(t *testing.T) {
 
 	testDB, err := createTestDB()
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() {
+		if err := testDB.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
+	}()
 
 	forwardID := "test-stop-idempotent"
 
@@ -449,5 +489,5 @@ func TestLocalListenToRemote_StopIdempotent(t *testing.T) {
 			"Port should be available after multiple Stop() calls")
 	}
 
-	lf2.Stop()
+	_ = lf2.Stop()
 }

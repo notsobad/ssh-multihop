@@ -23,7 +23,9 @@ func setupTestDB(t *testing.T) *db.Database {
 
 	// Register cleanup function to delete the database file when test completes
 	t.Cleanup(func() {
-		database.Close()
+		if err := database.Close(); err != nil {
+			t.Logf("Failed to close test database: %v", err)
+		}
 		// No need to delete file as it's in-memory
 	})
 
@@ -602,7 +604,11 @@ func TestForwardService_ConcurrentAccess(t *testing.T) {
 	// Start service
 	err := service.Start()
 	require.NoError(t, err)
-	defer service.Stop()
+	defer func() {
+		if err := service.Stop(); err != nil {
+			t.Logf("Failed to stop service: %v", err)
+		}
+	}()
 
 	// Perform concurrent operations
 	done := make(chan bool)
