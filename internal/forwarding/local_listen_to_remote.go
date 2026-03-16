@@ -223,6 +223,11 @@ func (lf *LocalListenToRemote) Start(ctx context.Context) error {
 	lf.wg.Add(1) // Add acceptLoop to WaitGroup
 	go lf.acceptLoop(innerCtx)
 
+	// Start unified cleanup goroutine
+	// This ensures all resources are cleaned up when context is canceled
+	lf.wg.Add(1)
+	go lf.cleanupMonitor(innerCtx)
+
 	return nil
 }
 
@@ -333,25 +338,50 @@ func (lf *LocalListenToRemote) handleConnection(localConn net.Conn) {
 	}
 }
 
-// Stop stops the local forward and cleans up all resources
-// copyWithContext ensures handlers exit quickly when context is canceled
+// Stop stops the local forward by triggering unified cleanup
+// The actual resource cleanup is performed by cleanupMonitor goroutine
 //
 // ⚠️ CRITICAL: StatusStopped means "user manually stopped, DO NOT rebuild"
-// - Health check failures should NOT call Stop() - they keep StatusError for rebuild
-// - Only user-initiated stop actions should call Stop()
-// - See startHealthMonitoring() for error handling (cleans resources without Stop())
+// - Health check failures should NOT call Stop() - they only call cancel()
+// - Stop() sets StatusStopped, then triggers cleanup via cancel()
+// - All cleanup logic is unified in cleanupMonitor goroutine
 func (lf *LocalListenToRemote) Stop() error {
 	zap.L().Info("Stopping local forward",
 		zap.String("forward", lf.String()))
 
 	lf.setStatus(StatusStopped)
 
+	// Trigger unified cleanup by canceling context
+	// cleanupMonitor will handle all resource cleanup
+	if lf.cancelFunc != nil {
+		lf.cancelFunc()
+	}
+
+	// Wait for all goroutines to finish cleanup
+	lf.wg.Wait()
+
+	zap.L().Info("Local forward stopped",
+		zap.String("forward", lf.String()))
+
+	return nil
+}
+
+// cleanupMonitor waits for context cancellation and performs unified resource cleanup
+// This ensures ALL exit paths (Stop, health check failure, etc.) use the SAME cleanup logic
+func (lf *LocalListenToRemote) cleanupMonitor(ctx context.Context) {
+	defer lf.wg.Done()
+
+	<-ctx.Done()
+	zap.L().Info("Context canceled, starting unified resource cleanup",
+		zap.String("forward", lf.String()))
+
 	// Use sync.Once to ensure cleanup only happens once
+	// This is critical when both Stop() and health check failure trigger cleanup
 	lf.cleanupOnce.Do(func() {
-		zap.L().Info("Starting cleanup",
+		zap.L().Info("Starting unified resource cleanup",
 			zap.String("forward", lf.String()))
 
-		// Step 1: Stop health monitoring first
+		// Step 1: Stop health monitoring
 		if lf.healthCheckDone != nil {
 			close(lf.healthCheckDone)
 		}
@@ -359,7 +389,12 @@ func (lf *LocalListenToRemote) Stop() error {
 			lf.healthCheckTicker.Stop()
 		}
 
-		// Step 2: Close all active connections
+		// Step 2: Close listener FIRST to stop accepting new connections
+		if lf.listener != nil {
+			lf.listener.Close()
+		}
+
+		// Step 3: Close all active connections
 		// This causes bidirectionalCopy to fail immediately with "use of closed network connection"
 		lf.connMu.Lock()
 		activeConnCount := len(lf.activeConns)
@@ -376,33 +411,14 @@ func (lf *LocalListenToRemote) Stop() error {
 				zap.Int("count", activeConnCount))
 		}
 
-		// Step 3: Close listener to stop accepting new connections
-		if lf.listener != nil {
-			lf.listener.Close()
-		}
-
-		// Step 4: Cancel context to signal goroutines to exit
-		if lf.cancelFunc != nil {
-			lf.cancelFunc()
-		}
-
-		// Step 5: Close SSH connections
+		// Step 4: Close SSH connections
 		if lf.connCleanup != nil {
 			lf.connCleanup()
 		}
 
-		// Step 6: Wait for all connection handlers to finish
-		// With all connections closed, handleConnection goroutines should exit quickly
-		lf.wg.Wait()
-
-		zap.L().Info("Cleanup complete",
+		zap.L().Info("Unified resource cleanup complete",
 			zap.String("forward", lf.String()))
 	})
-
-	zap.L().Info("Local forward stopped",
-		zap.String("forward", lf.String()))
-
-	return nil
 }
 
 // HealthCheck checks if the forward is healthy
@@ -455,11 +471,8 @@ func (lf *LocalListenToRemote) startHealthMonitoring(ctx context.Context) {
 					// Set database status to error
 					lf.setErrorStatus(err.Error())
 
-					// Stop ticker and cancel context to notify all goroutines to exit
-					// This ensures acceptLoop exits promptly
-					if lf.healthCheckTicker != nil {
-						lf.healthCheckTicker.Stop()
-					}
+					// Trigger unified cleanup by canceling context
+					// cleanupMonitor will handle all resource cleanup including closing listener
 					if lf.cancelFunc != nil {
 						lf.cancelFunc()
 					}

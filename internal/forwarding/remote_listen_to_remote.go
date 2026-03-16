@@ -307,7 +307,13 @@ func (inf *RemoteListenToRemote) cleanupMonitor(ctx context.Context) {
 			inf.healthCheckTicker.Stop()
 		}
 
-		// Step 2: Close all active connections FIRST
+		// Step 2: Close listener FIRST to stop accepting new connections
+		// Note: This will be closed again by SSH connection cleanup (safe no-op)
+		if inf.listener != nil {
+			inf.listener.Close()
+		}
+
+		// Step 3: Close all active connections
 		// This causes bidirectionalCopy to fail immediately with "use of closed network connection"
 		inf.connMu.Lock()
 		activeConnCount := len(inf.connMap)
@@ -324,7 +330,7 @@ func (inf *RemoteListenToRemote) cleanupMonitor(ctx context.Context) {
 				zap.Int("count", activeConnCount))
 		}
 
-		// Step 3: Close SSH connections
+		// Step 4: Close SSH connections
 		// This is critical for SSH remote listeners!
 		// SSH remote listeners are created on the SSH connection.
 		// Closing the SSH connection will automatically clean up ALL listeners
@@ -338,12 +344,6 @@ func (inf *RemoteListenToRemote) cleanupMonitor(ctx context.Context) {
 			zap.L().Debug("Closing target SSH connection",
 				zap.String("forward", inf.String()))
 			inf.targetCleanup()
-		}
-
-		// Step 4: Close local listener object (no-op if already closed by SSH connection)
-		// This is safe to call even if SSH connection already closed it
-		if inf.listener != nil {
-			inf.listener.Close()
 		}
 
 		zap.L().Info("Unified resource cleanup complete",
