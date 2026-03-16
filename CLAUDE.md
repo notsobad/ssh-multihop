@@ -59,7 +59,7 @@ Key principles:
 3. No self-healing logic inside Forward implementations
 4. Database is single source of truth for configuration
 
-See `SIMPLIFIED_ARCHITECTURE.md` for detailed design rationale.
+See `ARCHITECTURE.md` for detailed design rationale.
 
 ### Forward Types
 
@@ -102,7 +102,7 @@ Key endpoints:
 - `DELETE /api/v1/forwards/:id` - Delete forward
 - `GET /api/v1/forwards/:id/status` - Get forward status
 
-See `docs/api/NEW-API-REFERENCE.md` for complete API documentation.
+See `docs/api/REFERENCE.md` for complete API documentation.
 
 ## Key Implementation Patterns
 
