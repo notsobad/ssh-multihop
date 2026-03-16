@@ -238,9 +238,10 @@ func (s *ForwardService) sync() {
 		zap.L().Debug("Sync: Checking forward status",
 			zap.String("id", id),
 			zap.String("type", string(wrapper.Type)),
-			zap.Int("status", int(status)),
-			zap.Int("StatusError", int(forwarding.StatusError)),
-			zap.Bool("status_equals_StatusError", status == forwarding.StatusError))
+			zap.String("status", status.String()),
+			zap.Int("status_code", int(status)),
+			zap.String("error_status", forwarding.StatusError.String()),
+			zap.Bool("needs_rebuild", status == forwarding.StatusError))
 
 		if status == forwarding.StatusError {
 			// 收集需要重建的forward，稍后处理
