@@ -44,6 +44,8 @@ type LocalListenToRemote struct {
 	hopChain    []*tunnel.HopConfig
 	connCleanup CleanupFunc
 	sshClient   *ssh.Client
+	activeConns map[net.Conn]struct{} // Track active connections for clean shutdown
+	connMu      sync.RWMutex           // Protects activeConns
 
 	// Health monitoring
 	healthCheckInterval time.Duration
@@ -66,7 +68,8 @@ func NewLocalListenToRemote(bindAddr, targetAddr string, forwardID string, db *d
 		db:                  db,
 		hopChain:            hopChain,
 		status:              StatusStopped,
-		healthCheckInterval: 15 * time.Second,
+		activeConns:         make(map[net.Conn]struct{}),
+		healthCheckInterval: RandomHealthCheckInterval(),
 		healthCheckDone:     make(chan struct{}),
 	}
 }
@@ -301,6 +304,23 @@ func (lf *LocalListenToRemote) handleConnection(localConn net.Conn) {
 	}
 	defer remoteConn.Close()
 
+	// Register connections in active pool for clean shutdown
+	lf.connMu.Lock()
+	if lf.activeConns == nil {
+		lf.activeConns = make(map[net.Conn]struct{})
+	}
+	lf.activeConns[localConn] = struct{}{}
+	lf.activeConns[remoteConn] = struct{}{}
+	lf.connMu.Unlock()
+
+	// Unregister connections when done
+	defer func() {
+		lf.connMu.Lock()
+		delete(lf.activeConns, localConn)
+		delete(lf.activeConns, remoteConn)
+		lf.connMu.Unlock()
+	}()
+
 	// Bidirectional forwarding
 	zap.L().Debug("Forwarding connection",
 		zap.String("local", localConn.RemoteAddr().String()),
@@ -328,6 +348,9 @@ func (lf *LocalListenToRemote) Stop() error {
 
 	// Use sync.Once to ensure cleanup only happens once
 	lf.cleanupOnce.Do(func() {
+		zap.L().Info("Starting cleanup",
+			zap.String("forward", lf.String()))
+
 		// Step 1: Stop health monitoring first
 		if lf.healthCheckDone != nil {
 			close(lf.healthCheckDone)
@@ -336,9 +359,21 @@ func (lf *LocalListenToRemote) Stop() error {
 			lf.healthCheckTicker.Stop()
 		}
 
-		// Step 2: Cancel context to unblock all goroutines
-		if lf.cancelFunc != nil {
-			lf.cancelFunc()
+		// Step 2: Close all active connections
+		// This causes bidirectionalCopy to fail immediately with "use of closed network connection"
+		lf.connMu.Lock()
+		activeConnCount := len(lf.activeConns)
+		for conn := range lf.activeConns {
+			zap.L().Debug("Closing active connection",
+				zap.String("remote_addr", conn.RemoteAddr().String()))
+			conn.Close()
+		}
+		lf.activeConns = make(map[net.Conn]struct{})
+		lf.connMu.Unlock()
+
+		if activeConnCount > 0 {
+			zap.L().Info("Closed active connections",
+				zap.Int("count", activeConnCount))
 		}
 
 		// Step 3: Close listener to stop accepting new connections
@@ -346,13 +381,22 @@ func (lf *LocalListenToRemote) Stop() error {
 			lf.listener.Close()
 		}
 
-		// Step 4: Close SSH connections (this will unblock dial operations)
+		// Step 4: Cancel context to signal goroutines to exit
+		if lf.cancelFunc != nil {
+			lf.cancelFunc()
+		}
+
+		// Step 5: Close SSH connections
 		if lf.connCleanup != nil {
 			lf.connCleanup()
 		}
 
-		// Step 5: Wait for all connection handlers to finish
+		// Step 6: Wait for all connection handlers to finish
+		// With all connections closed, handleConnection goroutines should exit quickly
 		lf.wg.Wait()
+
+		zap.L().Info("Cleanup complete",
+			zap.String("forward", lf.String()))
 	})
 
 	zap.L().Info("Local forward stopped",

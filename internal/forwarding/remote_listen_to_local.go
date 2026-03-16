@@ -48,6 +48,8 @@ type RemoteListenToLocal struct {
 	hopChain    []*tunnel.HopConfig
 	connCleanup CleanupFunc
 	sshClient   *ssh.Client
+	activeConns map[net.Conn]struct{} // Track active connections for clean shutdown
+	connMu      sync.RWMutex           // Protects activeConns
 
 	// UDS support - when set, dial UDS instead of TCP
 	udsPath string
@@ -73,7 +75,8 @@ func NewRemoteListenToLocal(remoteBindAddr, localAddr string, forwardID string, 
 		db:                  db,
 		hopChain:            hopChain,
 		status:              StatusStopped,
-		healthCheckInterval: 15 * time.Second,
+		activeConns:         make(map[net.Conn]struct{}),
+		healthCheckInterval: RandomHealthCheckInterval(),
 		healthCheckDone:     make(chan struct{}),
 	}
 }
@@ -328,6 +331,23 @@ func (rf *RemoteListenToLocal) handleConnection(remoteConn net.Conn) {
 	}
 	defer localConn.Close()
 
+	// Register connections in active pool for clean shutdown
+	rf.connMu.Lock()
+	if rf.activeConns == nil {
+		rf.activeConns = make(map[net.Conn]struct{})
+	}
+	rf.activeConns[remoteConn] = struct{}{}
+	rf.activeConns[localConn] = struct{}{}
+	rf.connMu.Unlock()
+
+	// Unregister connections when done
+	defer func() {
+		rf.connMu.Lock()
+		delete(rf.activeConns, remoteConn)
+		delete(rf.activeConns, localConn)
+		rf.connMu.Unlock()
+	}()
+
 	zap.L().Info("Local connection established",
 		zap.String("local", localDesc),
 		zap.String("local_remote", localConn.RemoteAddr().String()))
@@ -361,6 +381,9 @@ func (rf *RemoteListenToLocal) Stop() error {
 
 	// Use sync.Once to ensure cleanup only happens once
 	rf.cleanupOnce.Do(func() {
+		zap.L().Info("Starting cleanup",
+			zap.String("forward", rf.String()))
+
 		// Step 1: Stop health monitoring first
 		if rf.healthCheckDone != nil {
 			close(rf.healthCheckDone)
@@ -369,9 +392,19 @@ func (rf *RemoteListenToLocal) Stop() error {
 			rf.healthCheckTicker.Stop()
 		}
 
-		// Step 2: Cancel context to unblock all goroutines
-		if rf.cancelFunc != nil {
-			rf.cancelFunc()
+		// Step 2: Close all active connections
+		// This causes bidirectionalCopy to fail immediately
+		rf.connMu.Lock()
+		activeConnCount := len(rf.activeConns)
+		for conn := range rf.activeConns {
+			conn.Close()
+		}
+		rf.activeConns = make(map[net.Conn]struct{})
+		rf.connMu.Unlock()
+
+		if activeConnCount > 0 {
+			zap.L().Info("Closed active connections",
+				zap.Int("count", activeConnCount))
 		}
 
 		// Step 3: Close listener to stop accepting new connections
@@ -379,13 +412,21 @@ func (rf *RemoteListenToLocal) Stop() error {
 			rf.listener.Close()
 		}
 
-		// Step 4: Close SSH connections (this will unblock dial operations)
+		// Step 4: Cancel context to signal goroutines to exit
+		if rf.cancelFunc != nil {
+			rf.cancelFunc()
+		}
+
+		// Step 5: Close SSH connections
 		if rf.connCleanup != nil {
 			rf.connCleanup()
 		}
 
-		// Step 5: Wait for all connection handlers to finish
+		// Step 6: Wait for all connection handlers to finish
 		rf.wg.Wait()
+
+		zap.L().Info("Cleanup complete",
+			zap.String("forward", rf.String()))
 	})
 
 	zap.L().Info("Remote forward stopped",

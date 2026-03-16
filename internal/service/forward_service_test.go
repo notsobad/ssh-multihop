@@ -52,7 +52,7 @@ func TestForwardService_New(t *testing.T) {
 	assert.NotNil(t, service.ctx)
 	assert.NotNil(t, service.cancel)
 	assert.NotNil(t, service.forwards)
-	assert.Equal(t, 5*time.Second, service.syncInterval)
+	assert.Equal(t, 10*time.Second, service.syncInterval)
 	assert.Equal(t, 1*time.Second, service.baseBackoff)
 	assert.Equal(t, 120*time.Second, service.maxBackoff)
 }

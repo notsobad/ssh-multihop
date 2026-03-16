@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math/rand"
 	"net"
 	"sync"
 	"time"
@@ -16,6 +17,16 @@ import (
 
 // CleanupFunc is a function that cleans up resources
 type CleanupFunc func()
+
+// RandomHealthCheckInterval generates a random health check interval between 15-30 seconds
+// This prevents "thundering herd" problem where all forwards check health simultaneously
+func RandomHealthCheckInterval() time.Duration {
+	// Random interval between 15 and 30 seconds
+	minSeconds := 15
+	maxSeconds := 30
+	randomSeconds := minSeconds + rand.Intn(maxSeconds-minSeconds+1)
+	return time.Duration(randomSeconds) * time.Second
+}
 
 // establishSSHConnection establishes SSH connections through a hop chain
 //

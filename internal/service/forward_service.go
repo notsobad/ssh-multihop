@@ -17,7 +17,10 @@ import (
 
 // ForwardService manages port forwards
 type ForwardService struct {
-	db     *db.Database
+	db *db.Database
+
+	// ctx is the root context for all operations
+	// When this context is cancelled, all forwards should stop
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -27,6 +30,7 @@ type ForwardService struct {
 
 	// 轮询同步控制
 	syncCancel   context.CancelFunc
+	syncDone     chan struct{} // syncLoop 完成信号
 	syncInterval time.Duration
 
 	// Rebuild backoff control (exponential backoff with max 120s)
@@ -47,6 +51,9 @@ type ForwardWrapper struct {
 }
 
 // New creates a new ForwardService
+//
+// Deprecated: Use NewWithContext() instead for better context control.
+// This method creates an independent context that cannot be controlled externally.
 func New(database *db.Database) *ForwardService {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &ForwardService{
@@ -54,7 +61,24 @@ func New(database *db.Database) *ForwardService {
 		ctx:                 ctx,
 		cancel:              cancel,
 		forwards:            make(map[string]ForwardWrapper),
-		syncInterval:        5 * time.Second, // 默认5秒轮询
+		syncInterval:        10 * time.Second, // 默认10秒轮询
+		consecutiveFailures: make(map[string]int),
+		lastRebuildTime:     make(map[string]time.Time),
+		baseBackoff:         1 * time.Second,   // 基础回避1秒
+		maxBackoff:          120 * time.Second, // 最大回避120秒
+	}
+}
+
+// NewWithContext creates a new ForwardService with external context control.
+// The provided context will be the root context for all operations.
+func NewWithContext(ctx context.Context, database *db.Database) *ForwardService {
+	childCtx, cancel := context.WithCancel(ctx)
+	return &ForwardService{
+		db:                  database,
+		ctx:                 childCtx,
+		cancel:              cancel,
+		forwards:            make(map[string]ForwardWrapper),
+		syncInterval:        10 * time.Second, // 默认10秒轮询
 		consecutiveFailures: make(map[string]int),
 		lastRebuildTime:     make(map[string]time.Time),
 		baseBackoff:         1 * time.Second,   // 基础回避1秒
@@ -93,6 +117,7 @@ func (s *ForwardService) Start() error {
 	// 启动轮询goroutine
 	syncCtx, syncCancel := context.WithCancel(s.ctx)
 	s.syncCancel = syncCancel
+	s.syncDone = make(chan struct{})
 	go s.syncLoop(syncCtx)
 
 	zap.L().Info("ForwardService started",
@@ -112,6 +137,16 @@ func (s *ForwardService) Stop() error {
 		s.syncCancel()
 	}
 
+	// Wait for syncLoop to exit
+	if s.syncDone != nil {
+		select {
+		case <-s.syncDone:
+			zap.L().Info("Sync loop exited gracefully")
+		case <-time.After(2 * time.Second):
+			zap.L().Warn("Sync loop did not exit gracefully after 2s")
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -128,10 +163,92 @@ func (s *ForwardService) Stop() error {
 	return nil
 }
 
+// StopWithContext stops all forwards with timeout control
+func (s *ForwardService) StopWithContext(ctx context.Context) error {
+	zap.L().Info("Stopping ForwardService with timeout")
+
+	// 停止轮询
+	if s.syncCancel != nil {
+		zap.L().Info("Stopping sync loop")
+		s.syncCancel()
+	}
+
+	// Wait for syncLoop to exit or timeout
+	if s.syncDone != nil {
+		select {
+		case <-s.syncDone:
+			zap.L().Info("Sync loop exited gracefully")
+		case <-ctx.Done():
+			return fmt.Errorf("sync loop shutdown timeout: %w", ctx.Err())
+		case <-time.After(2 * time.Second):
+			zap.L().Warn("Sync loop did not exit gracefully after 2s")
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// Stop all forwards concurrently with timeout
+	type stopResult struct {
+		id  string
+		err error
+	}
+
+	resultCh := make(chan stopResult, len(s.forwards))
+	var wg sync.WaitGroup
+
+	for id, wrapper := range s.forwards {
+		wg.Add(1)
+		go func(forwardID string, w ForwardWrapper) {
+			defer wg.Done()
+			zap.L().Info("Stopping forward", zap.String("id", forwardID))
+			if err := s.stopWrapperWithContext(w, ctx); err != nil {
+				resultCh <- stopResult{id: forwardID, err: err}
+			}
+		}(id, wrapper)
+	}
+
+	// Wait for all stops to complete or timeout
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		close(resultCh)
+		zap.L().Info("All forwards stopped")
+	case <-ctx.Done():
+		// Context cancelled - some forwards may still be running
+		zap.L().Warn("Stop cancelled due to timeout", zap.Error(ctx.Err()))
+		return fmt.Errorf("stop timeout: %w", ctx.Err())
+	}
+
+	// Collect errors (non-blocking since we closed resultCh)
+	var errs []error
+	for result := range resultCh {
+		errs = append(errs, fmt.Errorf("forward %s: %w", result.id, result.err))
+	}
+
+	// Clear forwards map
+	s.forwards = make(map[string]ForwardWrapper)
+
+	// Cancel context
+	s.cancel()
+
+	if len(errs) > 0 {
+		return fmt.Errorf("stopped with %d errors: %w", len(errs), errors.Join(errs...))
+	}
+
+	return nil
+}
+
 // syncLoop 轮询同步循环
 func (s *ForwardService) syncLoop(ctx context.Context) {
 	ticker := time.NewTicker(s.syncInterval)
 	defer ticker.Stop()
+	defer close(s.syncDone) // Signal completion when exiting
 
 	zap.L().Info("Sync loop started", zap.Duration("interval", s.syncInterval))
 
@@ -543,6 +660,45 @@ func (s *ForwardService) stopWrapper(wrapper ForwardWrapper) {
 
 	if err != nil {
 		zap.L().Warn("Error stopping forward", zap.Error(err))
+	}
+}
+
+// stopWrapperWithContext stops a forward wrapper with timeout control
+func (s *ForwardService) stopWrapperWithContext(wrapper ForwardWrapper, ctx context.Context) error {
+	// Cancel context first
+	if wrapper.cancel != nil {
+		wrapper.cancel()
+	}
+
+	// Stop forward with timeout
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		switch wrapper.Type {
+		case db.RemoteListenToRemote:
+			if wrapper.RemoteListenToRemote != nil {
+				err = wrapper.RemoteListenToRemote.Stop()
+			}
+		case db.LocalListenToRemote:
+			if wrapper.LocalListenToRemote != nil {
+				err = wrapper.LocalListenToRemote.Stop()
+			}
+		case db.RemoteListenToLocal:
+			if wrapper.RemoteListenToLocal != nil {
+				err = wrapper.RemoteListenToLocal.Stop()
+			}
+		}
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			zap.L().Warn("Error stopping forward", zap.Error(err))
+		}
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("stop timeout: %w", ctx.Err())
 	}
 }
 

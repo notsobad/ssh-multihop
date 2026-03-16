@@ -79,7 +79,7 @@ func runDaemon(c *cli.Context) error {
 
 	zap.L().Info("Starting SSH multi-hop forwarding daemon",
 		zap.String("db_path", dbPath),
-		zap.String("api_addr", fmt.Sprintf("%s:%d", host, port)))
+		zap.String("api_addr", net.JoinHostPort(host, strconv.Itoa(port))))
 
 	// Clean up any orphaned ssh-agent processes from previous crashes
 	if err := agent.CleanupOrphanedAgents(); err != nil {
@@ -113,24 +113,24 @@ func runDaemon(c *cli.Context) error {
 
 	zap.L().Info("API server port is available", zap.String("addr", apiAddr))
 
-	// Initialize service
-	svc := service.New(database)
+	// Create root context for all components
+	// This is the single source of truth for shutdown
+	rootCtx, rootCancel := context.WithCancel(context.Background())
+	defer rootCancel() // Ensure all derived contexts are cancelled
+
+	// Initialize service with root context
+	svc := service.NewWithContext(rootCtx, database)
 
 	// Start service (load and start all forwards)
 	if err := svc.Start(); err != nil {
 		return fmt.Errorf("failed to start service: %w", err)
 	}
-	defer svc.Stop()
 
 	// Initialize API server
 	server := api.NewServer(api.Config{
 		Host: host,
 		Port: port,
 	}, svc)
-
-	// Create context for graceful shutdown
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	// Setup signal handling
 	sigCh := make(chan os.Signal, 1)
@@ -139,32 +139,47 @@ func runDaemon(c *cli.Context) error {
 	// Start server in goroutine
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- server.Start(ctx)
+		errCh <- server.Start(rootCtx)
 	}()
 
 	// Wait for signal or error
 	select {
 	case sig := <-sigCh:
-		zap.L().Info("Received signal, shutting down gracefully", zap.String("signal", sig.String()))
-		cancel()
+		zap.L().Info("Received signal, initiating graceful shutdown", zap.String("signal", sig.String()))
 
-		// Start a goroutine to wait for server shutdown
-		// This prevents blocking if server takes time to shutdown
-		shutdownDone := make(chan struct{})
+		// Step 1: Cancel root context (stops all components)
+		rootCancel()
+
+		// Step 2: Wait for API server to shutdown (5s timeout)
+		zap.L().Info("Waiting for API server shutdown")
+		serverDone := make(chan error, 1)
 		go func() {
-			<-errCh
-			close(shutdownDone)
+			serverDone <- <-errCh
 		}()
 
-		// Wait for server shutdown or timeout (5 seconds max)
 		select {
-		case <-shutdownDone:
-			zap.L().Info("Server shutdown complete")
+		case err := <-serverDone:
+			if err != nil {
+				zap.L().Warn("Server shutdown with error", zap.Error(err))
+			} else {
+				zap.L().Info("API server shutdown complete")
+			}
 		case <-time.After(5 * time.Second):
-			zap.L().Warn("Server shutdown timeout, forcing exit")
+			zap.L().Warn("Server shutdown timeout after 5s")
 		}
 
-		// Clean up built-in SSH agent on graceful shutdown
+		// Step 3: Stop all forwards with timeout (10s)
+		zap.L().Info("Stopping all forwards")
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stopCancel()
+
+		if err := svc.StopWithContext(stopCtx); err != nil {
+			zap.L().Warn("Service stop completed with errors", zap.Error(err))
+		} else {
+			zap.L().Info("All forwards stopped successfully")
+		}
+
+		// Step 4: Clean up built-in SSH agent
 		if agent, agentErr := agent.GetBuiltInAgent(); agentErr == nil {
 			if stopErr := agent.Stop(); stopErr != nil {
 				zap.L().Warn("Failed to stop built-in SSH agent",
@@ -174,11 +189,19 @@ func runDaemon(c *cli.Context) error {
 			}
 		}
 
+		zap.L().Info("Graceful shutdown complete")
 		return nil
+
 	case err := <-errCh:
 		if err != nil {
 			zap.L().Error("Server error", zap.Error(err))
 			// Still try to cleanup on error
+			rootCancel() // Cancel all contexts
+
+			stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stopCancel()
+			_ = svc.StopWithContext(stopCtx)
+
 			if agent, agentErr := agent.GetBuiltInAgent(); agentErr == nil {
 				_ = agent.Stop()
 			}
