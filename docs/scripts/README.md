@@ -59,6 +59,24 @@ cd docs/scripts
 bash -x ./test-daemon.sh
 ```
 
+## Helper Scripts
+
+Three utility scripts for safe port management:
+
+- **`check-port.sh`** - Check what's using a port (safe inspection, no killing)
+  - Usage: `./check-port.sh [port]`
+  - Exit codes: 0=available, 2=ssh-multihop, 3=other process
+
+- **`stop-daemon.sh`** - Safely stop ssh-multihop daemon with confirmation
+  - Usage: `./stop-daemon.sh`
+  - Prompts before stopping, graceful shutdown first
+
+- **`find-available-port.sh`** - Find an available port automatically
+  - Usage: `./find-available-port.sh [start_port]`
+  - Scans from start_port to start_port+1000
+
+These scripts prevent accidental termination of important services.
+
 ## Writing New Tests
 
 Follow this template:
