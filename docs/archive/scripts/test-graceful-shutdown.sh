@@ -22,7 +22,7 @@ echo ""
 
 # Start daemon in background
 echo "3. Starting daemon in background..."
-./ssh-multihop daemon --port 18080 --db-path "$DB_PATH" > /tmp/daemon-$$.log 2>&1 &
+./ssh-multihop daemon --port 18080 --db "$DB_PATH" > /tmp/daemon-$$.log 2>&1 &
 DAEMON_PID=$!
 echo "   ✓ Daemon started with PID $DAEMON_PID"
 echo ""

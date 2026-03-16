@@ -36,7 +36,7 @@ var daemonCommand = &cli.Command{
 	Usage: "Start the SSH multi-hop forwarding daemon",
 	Flags: []cli.Flag{
 		&cli.StringFlag{
-			Name:  "db-path",
+			Name:  "db",
 			Usage: "Path to SQLite database (default: ~/.ssh-multihop/ssh-multihop-fwd.db)",
 		},
 		&cli.StringFlag{
@@ -57,7 +57,7 @@ var daemonCommand = &cli.Command{
 
 func runDaemon(c *cli.Context) error {
 	// Get configuration
-	dbPath := c.String("db-path")
+	dbPath := c.String("db")
 	host := c.String("host")
 	port := c.Int("port")
 

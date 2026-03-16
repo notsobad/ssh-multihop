@@ -64,7 +64,7 @@ func UserHomeDir() (string, error) {
 var daemonCommand = &cli.Command{
     Flags: []cli.Flag{
         &cli.StringFlag{
-            Name:  "db-path",
+            Name:  "db",
             Value: "/tmp/ssh-multihop-fwd.db",  // ❌ Hardcoded
         },
     },
@@ -79,7 +79,7 @@ import (
 )
 
 func runDaemon(c *cli.Context) error {
-    dbPath := c.String("db-path")
+    dbPath := c.String("db")
 
     // Use utils.UserHomeDir() for setuid/setgid compatibility
     if dbPath == "" {
@@ -182,7 +182,7 @@ ssh-multihop daemon
 ### 自定义路径
 ```bash
 # Uses specified path (setuid/setgid aware)
-ssh-multihop daemon --db-path /custom/path/database.db
+ssh-multihop daemon --db /custom/path/database.db
 ```
 
 ### Systemd 服务

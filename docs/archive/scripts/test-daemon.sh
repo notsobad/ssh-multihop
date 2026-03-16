@@ -21,7 +21,7 @@ echo "✓ Test server started"
 # Start daemon
 echo ""
 echo "Step 2: Starting daemon..."
-/tmp/ssh-multihop daemon --db-path /tmp/ssh-multihop-fwd.db \
+/tmp/ssh-multihop daemon --db /tmp/ssh-multihop-fwd.db \
     --host 127.0.0.1 --port 18080 > /tmp/daemon.log 2>&1 &
 DAEMON_PID=$!
 echo "✓ Daemon started (PID: $DAEMON_PID)"
