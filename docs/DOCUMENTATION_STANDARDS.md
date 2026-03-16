@@ -1,30 +1,30 @@
-# Documentation Standards
+# 文档标准
 
-## File Naming Conventions
+## 文件命名约定
 
-### Root Directory (`/`)
-User-facing documentation:
-- `README.md` - Project overview and quick start
-- `ARCHITECTURE.md` - System architecture (not SIMPLIFIED_ARCHITECTURE.md)
-- `SETUID_SUPPORT.md` - Special topic documentation (ALL_CAPS for specific features)
-- `CLAUDE.md` - Claude Code project instructions (required file)
+### 根目录 (`/`)
+面向用户的文档：
+- `README.md` - 项目概述和快速入门
+- `ARCHITECTURE.md` - 系统架构（不是 SIMPLIFIED_ARCHITECTURE.md）
+- `SETUID_SUPPORT.md` - 特定主题文档（特定特性使用全大写）
+- `CLAUDE.md` - Claude Code 项目说明（必需文件）
 
-### `docs/` Directory
-Developer documentation:
-- `index.md` - Documentation index (lowercase)
-- `api/REFERENCE.md` - API documentation (not NEW-API-REFERENCE.md)
-- `guides/<topic>.md` - How-to guides
-- `scripts/README.md` - Test scripts documentation
+### `docs/` 目录
+开发者文档：
+- `index.md` - 文档索引（小写）
+- `api/REFERENCE.md` - API 文档（不是 NEW-API-REFERENCE.md）
+- `guides/<topic>.md` - 操作指南
+- `scripts/README.md` - 测试脚本文档
 
-### `docs/archive/` Directory
-Historical/temporary documentation:
-- `refactor-summary-<date>.md` - Refactor summaries
-- `implementation-<feature>-<date>.md` - Implementation summaries
-- Naming pattern: `<type>-<description>-YYYY-MM-DD.md`
+### `docs/archive/` 目录
+历史/临时文档：
+- `refactor-summary-<date>.md` - 重构总结
+- `implementation-<feature>-<date>.md` - 实现总结
+- 命名模式：`<type>-<description>-YYYY-MM-DD.md`
 
-## Writing Style Guidelines
+## 编写风格指南
 
-### Language
+### 语言
 - **主要语言：** 文档使用中文编写
 - **例外保持英文：** 技术术语、命令、代码、API端点等保持英文
   - 术语示例：SSH, HTTP, REST API, Forward, Context
@@ -32,16 +32,16 @@ Historical/temporary documentation:
   - 代码示例：所有代码块中的内容
 - **代码注释：** 英文编写（遵循Go惯例）
 
-### Markdown Format
+### Markdown 格式
 
-#### Headings
+#### 标题
 ```markdown
 # Title (1-3 words)
 ## Section Name
 ### Subsection Name
 ```
 
-#### Code Blocks
+#### 代码块
 ```markdown
 **Usage:**
 \`\`\`bash
@@ -56,7 +56,7 @@ func Example() {
 \`\`\`
 ```
 
-#### Lists
+#### 列表
 ```markdown
 - Use dashes for unordered lists
 - Second level item
@@ -67,7 +67,7 @@ func Example() {
    - Detail for step 2
 ```
 
-### Document Structure Template
+### 文档结构模板
 ```markdown
 # [Feature/Topic Name]
 
@@ -85,29 +85,29 @@ func Example() {
 - [Related link 2]
 ```
 
-## Length Guidelines
+## 长度指南
 
-- **README.md:** 50-100 lines (concise overview)
-- **ARCHITECTURE.md:** 100-200 lines (system design)
-- **API docs:** As needed (comprehensive)
-- **Guides:** 50-150 lines (focused)
-- **Archive docs:** Keep as-is (historical record)
+- **README.md:** 50-100 lines（简洁概述）
+- **ARCHITECTURE.md:** 100-200 lines（系统设计）
+- **API docs:** As needed（全面）
+- **Guides:** 50-150 lines（专注）
+- **Archive docs:** Keep as-is（历史记录）
 
-## Code Comment Standards
+## 代码注释标准
 
-### Philosophy: Documentation Through Comments
+### 哲学：通过注释进行文档化
 
-Code comments are **documentation**, not redundancy. Focus on accuracy and completeness rather than minimalism.
+代码注释是**文档**，而非冗余。应注重准确性和完整性，而非极简主义。
 
-**Core Principles:**
-1. **Accuracy First:** Comments must match code behavior. If they differ, fix the comment.
-2. **Explain Why:** Comment on non-obvious decisions, algorithms, and trade-offs.
-3. **Document Side Effects:** Mention goroutines, database updates, context usage.
-4. **Preserve Value:** Keep comments that aid understanding, even if slightly redundant.
+**核心原则：**
+1. **准确性优先：** 注释必须与代码行为匹配。如有不同，修正注释。
+2. **解释原因：** 注释应说明非显而易见的决策、算法和权衡。
+3. **记录副作用：** 提及 goroutines、数据库更新、context 使用。
+4. **保留价值：** 保留有助于理解的注释，即使略显冗余。
 
-### Package Comments
+### 包注释
 
-Every package must have a comment explaining its purpose:
+每个包必须有说明其用途的注释：
 
 ```go
 // Package forwarding provides port forwarding implementations.
@@ -130,16 +130,16 @@ Every package must have a comment explaining its purpose:
 package forwarding
 ```
 
-**Required elements:**
-- Package purpose (1-2 sentences)
-- Main exported types/functions
-- Architecture/pattern notes
-- Thread-safety considerations
-- Usage examples for complex packages
+**必需元素：**
+- 包用途（1-2 句话）
+- 主要导出的类型/函数
+- 架构/模式说明
+- 线程安全注意事项
+- 复杂包的使用示例
 
-### Function Comments
+### 函数注释
 
-Exported functions must have comments:
+导出的函数必须有注释：
 
 ```go
 // Start begins the port forwarding.
@@ -163,16 +163,16 @@ Exported functions must have comments:
 func (f *Forward) Start(ctx context.Context) error {
 ```
 
-**Required elements:**
-- What the function does
-- Blocking behavior (blocks until X)
-- Parameters (especially context usage)
-- Return values (especially error conditions)
-- Side effects (goroutines, database updates, state changes)
+**必需元素：**
+- 函数的功能
+- 阻塞行为（blocks until X）
+- 参数（特别是 context 使用）
+- 返回值（特别是错误条件）
+- 副作用（goroutines、数据库更新、状态变化）
 
-### Type Comments
+### 类型注释
 
-Structs and interfaces must document purpose and usage:
+结构和接口必须记录其用途和使用方法：
 
 ```go
 // ForwardService manages the lifecycle of all port forwards.
@@ -208,39 +208,39 @@ type ForwardService struct {
 }
 ```
 
-**Required elements:**
-- Purpose and responsibilities
-- Key operations
-- Thread-safety guarantees
-- Lifecycle management
-- Important field comments
+**必需元素：**
+- 用途和职责
+- 关键操作
+- 线程安全保证
+- 生命周期管理
+- 重要字段注释
 
-### Comment Quality Checklist
+### 注释质量检查清单
 
-When reviewing comments, verify:
+审查注释时，验证：
 
-✅ **Accuracy:** Comment matches actual code behavior
-✅ **Completeness:** Explains parameters, returns, side effects
-✅ **Context:** Explains why, not just what
-✅ **Non-obvious:** Comments add value beyond reading code
+✅ **准确性：** 注释与实际代码行为匹配
+✅ **完整性：** 解释参数、返回值、副作用
+✅ **上下文：** 解释为什么，而不仅仅是做什么
+✅ **非显而易见：** 注释增加超出阅读代码的价值
 
-❌ **Avoid:** Comments that just repeat the code
-❌ **Avoid:** Outdated comments that don't match implementation
-❌ **Avoid:** Vague comments like "do the needful"
+❌ **避免：** 仅重复代码的注释
+❌ **避免：** 与实现不匹配的过时注释
+❌ **避免：** 模糊的注释，如 "do the needful"
 
-### Comment Maintenance Workflow
+### 注释维护工作流
 
-1. **Code Change First:** When modifying code, update comments immediately
-2. **Verification:** After changing code, re-read comments to ensure they still match
-3. **Peer Review:** Review comments alongside code in PRs
-4. **Periodic Audit:** Quarterly review of comment accuracy
+1. **先修改代码：** 修改代码时立即更新注释
+2. **验证：** 更改代码后，重新阅读注释以确保它们仍然匹配
+3. **同行评审：** 在 PR 中与代码一起审查注释
+4. **定期审计：** 每季度审查注释准确性
 
-## Review Checklist
+## 审查检查清单
 
-Before committing documentation:
-- [ ] File name follows naming conventions
-- [ ] Language is English (except technical terms)
-- [ ] Markdown format follows template
-- [ ] Code examples are tested
-- [ ] Links are valid
-- [ ] Spelling is correct
+提交文档之前：
+- [ ] 文件名遵循命名约定
+- [ ] 主要语言使用中文（技术术语除外）
+- [ ] Markdown 格式遵循模板
+- [ ] 代码示例已测试
+- [ ] 链接有效
+- [ ] 拼写正确
