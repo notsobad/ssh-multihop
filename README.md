@@ -40,7 +40,7 @@ ssh-multihop daemon --port 8080
 
 ## Documentation
 
-- **[SIMPLIFIED_ARCHITECTURE.md](SIMPLIFIED_ARCHITECTURE.md)** - System architecture and design principles
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** - System architecture and design principles
 - **[docs/](docs/)** - Additional documentation (API reference, testing guides)
 
 ## Development

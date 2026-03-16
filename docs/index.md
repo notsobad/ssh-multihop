@@ -2,7 +2,7 @@
 
 ## Architecture
 
-- **[Simplified Architecture](../SIMPLIFIED_ARCHITECTURE.md)** - Overall system architecture and design principles
+- **[Architecture](../ARCHITECTURE.md)** - System architecture and design principles
   - Clear separation between Forward instances and ForwardService
   - Fail-fast error handling
   - Database-driven state management
@@ -10,7 +10,7 @@
 
 ## API Reference
 
-- **[New API Reference](api/NEW-API-REFERENCE.md)** - REST API documentation
+- **[API Reference](api/REFERENCE.md)** - REST API documentation
   - Address format and semantics
   - Forward types and validation rules
   - Example configurations for all scenarios
