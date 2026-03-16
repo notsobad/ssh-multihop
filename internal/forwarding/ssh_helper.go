@@ -2,12 +2,12 @@ package forwarding
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/config"
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
+	"github.com/hallelujah-shih/ssh-multihop/internal/util"
 )
 
 // BuildHopChainFromSSHConfig builds a hop chain by parsing SSH config
@@ -21,7 +21,7 @@ import (
 // Returns the hop chain including a dummy "local" hop at the beginning.
 func BuildHopChainFromSSHConfig(targetHost string) ([]*tunnel.HopConfig, error) {
 	// Get SSH config path
-	homeDir, err := os.UserHomeDir()
+	homeDir, err := util.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get home directory: %w", err)
 	}
