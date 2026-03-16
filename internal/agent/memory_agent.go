@@ -205,8 +205,7 @@ func (m *MemoryAgent) Extension(extensionType string, contents []byte) ([]byte, 
 
 // getByPublicKey finds an added key by public key.
 func (m *MemoryAgent) getByPublicKey(pubKey ssh.PublicKey) (*agent.AddedKey, error) {
-	keyID := string(pubKey.Marshal())
-	addedKey, exists := m.keys[keyID]
+	addedKey, exists := m.keys[string(pubKey.Marshal())]
 	if !exists {
 		return nil, ErrNoSuchKey
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,7 +24,7 @@ func createTestService(t *testing.T) (*service.ForwardService, *db.Database, fun
 	require.NoError(t, err)
 
 	// Initialize service
-	svc := service.New(database)
+	svc := service.NewWithContext(context.Background(), database)
 
 	// Start service
 	err = svc.Start()

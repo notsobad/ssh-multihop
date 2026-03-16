@@ -49,7 +49,7 @@ func (p *Parser) parseWithIncludes(path string) (*ssh_config.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open config file %s: %w", path, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	// Parse the config
 	config, err := ssh_config.Decode(f)
@@ -162,7 +162,10 @@ func (p *Parser) GetHostConfig(host string) (*HostConfig, error) {
 	// Get Port (default to 22)
 	port, err := p.get(host, "Port")
 	if err == nil && port != "" {
-		fmt.Sscanf(port, "%d", &hostConfig.Port)
+		if _, err := fmt.Sscanf(port, "%d", &hostConfig.Port); err != nil {
+			// If parsing fails, use default port
+			hostConfig.Port = 22
+		}
 	}
 	if hostConfig.Port == 0 {
 		hostConfig.Port = 22
@@ -328,7 +331,9 @@ func (p *Parser) ListHosts() ([]*HostInfo, error) {
 
 					// Get Port
 					if port, err := p.get(patternStr, "Port"); err == nil && port != "" {
-						fmt.Sscanf(port, "%d", &info.Port)
+						if _, err := fmt.Sscanf(port, "%d", &info.Port); err != nil {
+							info.Port = 22 // Default SSH port
+						}
 					}
 					if info.Port == 0 {
 						info.Port = 22 // Default SSH port

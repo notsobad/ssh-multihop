@@ -98,7 +98,7 @@ func establishSingleHop(hop *tunnel.HopConfig, prevClient *ssh.Client) (*ssh.Cli
 
 	// Create cleanup function
 	cleanup := func() {
-		client.Close()
+		_ = client.Close()
 	}
 
 	return client, cleanup, nil
@@ -124,7 +124,7 @@ func dialTunneled(prevClient *ssh.Client, hostname string, config *ssh.ClientCon
 	// Create SSH connection over the tunneled connection
 	ncc, chans, reqs, err := ssh.NewClientConn(conn, hostname, config)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("new client conn failed: %w", err)
 	}
 

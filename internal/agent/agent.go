@@ -89,7 +89,9 @@ Keys checked: %d`, len(keyPaths))
 	}
 
 	// Set SSH_AUTH_SOCK environment variable
-	os.Setenv("SSH_AUTH_SOCK", socketPath)
+	if err := os.Setenv("SSH_AUTH_SOCK", socketPath); err != nil {
+		zap.L().Warn("Failed to set SSH_AUTH_SOCK", zap.Error(err))
+	}
 
 	return nil
 }
@@ -129,7 +131,9 @@ func (a *GoAgent) Stop() error {
 	}
 
 	// Clear keys from memory
-	a.memoryAgent.RemoveAll()
+	if err := a.memoryAgent.RemoveAll(); err != nil {
+		zap.L().Warn("Failed to clear keys from memory", zap.Error(err))
+	}
 
 	return nil
 }

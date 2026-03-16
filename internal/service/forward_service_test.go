@@ -417,7 +417,7 @@ func TestForwardService_ShouldRebuild(t *testing.T) {
 
 	// Test 4: Wait for backoff period and try again
 	time.Sleep(nextRebuildIn + 100*time.Millisecond)
-	shouldRebuild, nextRebuildIn = service.shouldRebuild(forwardID)
+	shouldRebuild, _ = service.shouldRebuild(forwardID)
 	assert.True(t, shouldRebuild, "Rebuild should be allowed after backoff period")
 
 	// Test 5: Test exponential backoff progression

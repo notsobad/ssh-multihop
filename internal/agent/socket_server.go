@@ -46,7 +46,7 @@ func (s *SocketServer) Start() error {
 
 	// Set socket permissions to user-only
 	if err := os.Chmod(s.socketPath, 0600); err != nil {
-		listener.Close()
+		_ = listener.Close()
 		return fmt.Errorf("failed to set socket permissions: %w", err)
 	}
 
@@ -131,7 +131,11 @@ func (s *SocketServer) acceptConnections() {
 
 // handleConnection handles a single client connection.
 func (s *SocketServer) handleConnection(conn net.Conn) {
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			zap.L().Debug("Error closing agent connection", zap.Error(err))
+		}
+	}()
 
 	zap.L().Debug("SSH agent client connected",
 		zap.String("remote_addr", conn.RemoteAddr().String()))

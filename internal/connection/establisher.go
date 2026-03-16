@@ -61,14 +61,14 @@ func Establish(hops []*tunnel.HopConfig, builder *SSHClientConfigBuilder) (final
 		// Configure TCP keepalive to detect connection breaks faster
 		// This helps detect remote host reboots much faster than system default (7200s)
 		if err := configureTCPKeepalive(conn); err != nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, nil, fmt.Errorf("failed to configure TCP keepalive for hop %d (%s): %w", i, hop.Host, err)
 		}
 
 		// Create SSH client connection
 		sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, sshConfig)
 		if err != nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, nil, fmt.Errorf("SSH handshake failed for hop %d (%s): %w", i, hop.Host, err)
 		}
 
@@ -99,7 +99,7 @@ func configureTCPKeepalive(conn net.Conn) error {
 	if err != nil {
 		return fmt.Errorf("failed to get file descriptor: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	fd := int(file.Fd())
 

@@ -2,7 +2,6 @@ package db
 
 import (
 	"fmt"
-	"path/filepath"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -21,13 +20,7 @@ type Config struct {
 
 // New creates a new database instance
 func New(cfg Config) (*Database, error) {
-	// Ensure directory exists
-	dbPath := filepath.Dir(cfg.Path)
-	if dbPath != "." && dbPath != "" {
-		// Note: In production, you'd want to create the directory if it doesn't exist
-	}
-
-	// Open database
+	// Open database (GORM will auto-create parent directories)
 	db, err := gorm.Open(sqlite.Open(cfg.Path), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
