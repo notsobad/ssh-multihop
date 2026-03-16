@@ -376,7 +376,7 @@ func (rf *RemoteListenToLocal) handleConnection(remoteConn net.Conn) {
 			zap.String("forward", rf.String()),
 			zap.String("error", err.Error()))
 	} else {
-		zap.L().Info("Forwarding completed successfully",
+		zap.L().Debug("Forwarding completed successfully",
 			zap.String("forward", rf.String()))
 	}
 }
