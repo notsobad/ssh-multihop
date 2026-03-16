@@ -46,18 +46,3 @@ func TestParseAddress_PortOutOfRange(t *testing.T) {
 	_, _, err := ParseAddress("127.0.0.1:99999")
 	assert.Error(t, err)
 }
-
-func TestFormatAddress_AllInterfaces(t *testing.T) {
-	result := FormatAddress("0.0.0.0", 8888)
-	assert.Equal(t, ":8888", result)
-}
-
-func TestFormatAddress_Loopback(t *testing.T) {
-	result := FormatAddress("127.0.0.1", 8888)
-	assert.Equal(t, "127.0.0.1:8888", result)
-}
-
-func TestFormatAddress_SpecificIP(t *testing.T) {
-	result := FormatAddress("192.168.1.10", 8000)
-	assert.Equal(t, "192.168.1.10:8000", result)
-}

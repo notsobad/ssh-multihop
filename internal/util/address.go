@@ -37,12 +37,3 @@ func ParseAddress(addr string) (string, int, error) {
 
 	return host, port, nil
 }
-
-// FormatAddress formats address to standard string
-// "0.0.0.0:port" is formatted as ":port" (shorthand)
-func FormatAddress(ip string, port int) string {
-	if ip == "0.0.0.0" {
-		return fmt.Sprintf(":%d", port)
-	}
-	return fmt.Sprintf("%s:%d", ip, port)
-}
