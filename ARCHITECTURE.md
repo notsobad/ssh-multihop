@@ -1,30 +1,30 @@
-# Simplified Forward Architecture
+# 简化的 Forward 架构
 
-## Overview
+## 概述
 
-This document describes the simplified architecture for SSH multi-hop port forwarding, where responsibilities are clearly separated between Forward instances and ForwardService.
+本文档描述 SSH 多跳端口转发的简化架构，其中 Forward 实例和 ForwardService 之间的职责清晰分离。
 
-## Design Principles
+## 设计原则
 
-### 1. Single Responsibility
-- **Forward Instances**: Only handle connection establishment and health checking
-- **ForwardService**: Manages lifecycle (creation, rebuild, deletion) of all forwards
+### 1. 单一职责
+- **Forward 实例**：仅处理连接建立和健康检查
+- **ForwardService**：管理所有 forward 的生命周期（创建、重建、删除）
 
-### 2. Fail Fast
-- Forward instances fail immediately on errors
-- No retry/rebuild logic inside Forward implementations
-- All recovery is handled at service layer
+### 2. 失败快速
+- Forward 实例遇到错误立即失败
+- Forward 实现内部没有重试/重建逻辑
+- 所有恢复由服务层处理
 
-### 3. Database Integration
-- Forwards update database status on errors
-- ForwardService polls database to detect error states
-- Service layer initiates rebuild based on database status
+### 3. 数据库集成
+- Forwards 在错误时更新数据库状态
+- ForwardService 轮询数据库以检测错误状态
+- 服务层根据数据库状态启动重建
 
-## Forward Instance Behavior
+## Forward 实例行为
 
-### Responsibilities
+### 职责
 
-#### 1. Connection Establishment
+#### 1. 连接建立
 ```go
 func (f *Forward) Start(ctx context.Context) error {
     // Establish SSH connections
@@ -35,12 +35,12 @@ func (f *Forward) Start(ctx context.Context) error {
 }
 ```
 
-**Key Points:**
-- Blocks until stopped or error occurs
-- No retry logic - fails fast on any error
-- Sets database status to "error" on startup failure
+**关键点：**
+- 阻塞直到停止或发生错误
+- 无重试逻辑 - 任何错误都快速失败
+- 启动失败时将数据库状态设置为 "error"
 
-#### 2. Health Monitoring
+#### 2. 健康监控
 ```go
 func (f *Forward) startHealthMonitoring(ctx context.Context) {
     ticker := time.NewTicker(15 * time.Second)
@@ -61,12 +61,12 @@ func (f *Forward) startHealthMonitoring(ctx context.Context) {
 }
 ```
 
-**Key Points:**
-- Health check every 15 seconds
-- On failure: set database status to "error", stop forward, return
-- No attempt to self-repair
+**关键点：**
+- 每 15 秒进行一次健康检查
+- 失败时：设置数据库状态为 "error"，停止 forward，返回
+- 不尝试自我修复
 
-#### 3. Resource Cleanup
+#### 3. 资源清理
 ```go
 func (f *Forward) Stop() error {
     // Step 1: Stop health monitoring
@@ -77,14 +77,14 @@ func (f *Forward) Stop() error {
 }
 ```
 
-**Key Points:**
-- Context cancellation unblocks all goroutines
-- Connections closed in dependency order to prevent hangs
-- WaitGroup ensures all handlers finish before returning
+**关键点：**
+- Context 取消解除所有 goroutines 的阻塞
+- 按依赖顺序关闭连接以防止挂起
+- WaitGroup 确保所有处理程序在返回前完成
 
-### Database Status Updates
+### 数据库状态更新
 
-Forwards update database status on error:
+Forwards 在错误时更新数据库状态：
 
 ```go
 func (f *Forward) setErrorStatus(errorMsg string) {
@@ -101,16 +101,16 @@ func (f *Forward) setErrorStatus(errorMsg string) {
 }
 ```
 
-**Status Values:**
-- `"stopped"`: Forward not running
-- `"running"`: Forward actively running
-- `"error"`: Forward encountered error (needs rebuild)
+**状态值：**
+- `"stopped"`：Forward 未运行
+- `"running"`：Forward 正在运行
+- `"error"`：Forward 遇到错误（需要重建）
 
-## ForwardService Behavior
+## ForwardService 行为
 
-### Sync Loop
+### 同步循环
 
-ForwardService runs a sync loop every 5 seconds to manage forward lifecycle:
+ForwardService 每 5 秒运行一次同步循环以管理 forward 生命周期：
 
 ```go
 func (s *ForwardService) syncLoop(ctx context.Context) {
@@ -126,9 +126,9 @@ func (s *ForwardService) syncLoop(ctx context.Context) {
 }
 ```
 
-### Sync Operations
+### 同步操作
 
-#### 1. Detect New Forwards
+#### 1. 检测新 Forwards
 ```go
 // Database has record, memory doesn't
 if !exists {
@@ -140,7 +140,7 @@ if !exists {
 }
 ```
 
-#### 2. Detect Deleted Forwards
+#### 2. 检测已删除的 Forwards
 ```go
 // Memory has forward, database doesn't
 if !dbIDs[id] {
@@ -151,7 +151,7 @@ if !dbIDs[id] {
 }
 ```
 
-#### 3. Detect Error Forwards
+#### 3. 检测错误的 Forwards
 ```go
 // Check memory for StatusError
 if status == forwarding.StatusError {
@@ -161,7 +161,7 @@ if status == forwarding.StatusError {
 }
 ```
 
-### Rebuild Logic
+### 重建逻辑
 
 ```go
 func (s *ForwardService) rebuildErrorForward(forwardID string, wrapper ForwardWrapper) {
@@ -192,51 +192,51 @@ func (s *ForwardService) rebuildErrorForward(forwardID string, wrapper ForwardWr
 }
 ```
 
-**Key Points:**
-- Rebuild uses exponential retry with max attempts
-- Only ForwardService retries, not Forward instances
-- Database is single source of truth for config
+**关键点：**
+- 重建使用指数重试，有最大尝试次数
+- 只有 ForwardService 重试，不是 Forward 实例
+- 数据库是配置的唯一真实来源
 
-## Benefits of Simplified Architecture
+## 简化架构的优势
 
-### 1. Clear Separation of Concerns
-- Forward: Connection + Health Check
-- Service: Lifecycle Management
+### 1. 清晰的关注点分离
+- Forward：连接 + 健康检查
+- Service：生命周期管理
 
-### 2. Easier Testing
-- Forwards can be tested in isolation
-- Service logic can be mocked
+### 2. 更容易测试
+- Forwards 可以隔离测试
+- 服务逻辑可以模拟
 
-### 3. Better Observability
-- All state changes reflected in database
-- External monitoring can query database
+### 3. 更好的可观察性
+- 所有状态变化反映在数据库中
+- 外部监控可以查询数据库
 
-### 4. Flexible Recovery Strategies
-- Service layer can implement intelligent retry logic
-- Different retry strategies for different scenarios
-- Cascade recovery (dependent forwards)
+### 4. 灵活的恢复策略
+- 服务层可以实现智能重试逻辑
+- 不同场景的不同重试策略
+- 级联恢复（依赖的 forwards）
 
-### 5. No Resource Leaks
-- Context cancellation ensures goroutines exit
-- Connection cleanup in dependency order
-- WaitGroup ensures clean shutdown
+### 5. 无资源泄漏
+- Context 取消确保 goroutines 退出
+- 按依赖顺序清理连接
+- WaitGroup 确保干净关闭
 
-## Comparison with Old Architecture
+## 与旧架构的比较
 
-### Old (Self-Healing Forwards)
+### 旧（自愈 Forwards）
 ```
 Forward Start() -> Background Retry Goroutine
 Health Check Fail -> attemptRepair() -> reconnect()
                  -> exponential backoff -> infinite retry
 ```
 
-**Problems:**
-- Complex logic inside Forward
-- Hard to test
-- No visibility into retry state
-- Risk of resource leaks
+**问题：**
+- Forward 内部逻辑复杂
+- 难以测试
+- 重试状态不可见
+- 资源泄漏风险
 
-### New (Simplified)
+### 新（简化）
 ```
 Forward Start() -> Block until error
 Health Check Fail -> setErrorStatus() -> Stop()
@@ -244,36 +244,36 @@ Health Check Fail -> setErrorStatus() -> Stop()
                                        -> Return
 
 Service Sync Loop -> Detect StatusError -> rebuildErrorForward()
-                                                      -> Retry with backoff
+                                               -> Retry with backoff
 ```
 
-**Benefits:**
-- Forward logic simple and clear
-- Service layer manages retry strategy
-- Database provides visibility
-- Easier to reason about
+**优势：**
+- Forward 逻辑简单清晰
+- 服务层管理重试策略
+- 数据库提供可见性
+- 更容易推理
 
-## Implementation Status
+## 实现状态
 
-✅ **Completed:**
-- All three Forward types simplified (LocalListenToRemote, RemoteListenToLocal, RemoteListenToRemote)
-- Removed self-healing logic (attemptRepair, reconnect, calculateBackoff)
-- Added setErrorStatus() method
-- Enhanced Stop() with step-by-step cleanup
-- ForwardService sync loop manages lifecycle
-- All constructor calls updated
+✅ **已完成：**
+- 所有三种 Forward 类型已简化（LocalListenToRemote、RemoteListenToLocal、RemoteListenToRemote）
+- 移除了自愈逻辑（attemptRepair、reconnect、calculateBackoff）
+- 添加了 setErrorStatus() 方法
+- 增强了 Stop()，逐步清理
+- ForwardService 同步循环管理生命周期
+- 所有构造函数调用已更新
 
-✅ **Verified:**
-- All packages compile successfully
-- Constructor signatures match across all types
-- Database integration working
-- Resource cleanup improved
+✅ **已验证：**
+- 所有包成功编译
+- 所有类型的构造函数签名匹配
+- 数据库集成工作正常
+- 资源清理已改进
 
-## Migration Guide
+## 迁移指南
 
-### For Forward Implementations
+### For Forward 实现
 
-**Before:**
+**之前：**
 ```go
 type Forward struct {
     reconnectCount int
@@ -283,7 +283,7 @@ type Forward struct {
 }
 ```
 
-**After:**
+**之后：**
 ```go
 type Forward struct {
     forwardID string
@@ -301,15 +301,15 @@ func (f *Forward) setErrorStatus(errorMsg string) {
 }
 ```
 
-### For Service Layer
+### For 服务层
 
-**Before:**
+**之前：**
 ```go
 // Start forward and forget
 forward.Start(ctx)
 ```
 
-**After:**
+**之后：**
 ```go
 // Sync loop monitors all forwards
 // 1. Start new forwards from database
@@ -318,9 +318,9 @@ forward.Start(ctx)
 go s.syncLoop(ctx)
 ```
 
-## Future Enhancements
+## 未来增强
 
-### 1. Configurable Retry Strategy
+### 1. 可配置的重试策略
 ```go
 type RetryConfig struct {
     MaxRetries    int
@@ -329,7 +329,7 @@ type RetryConfig struct {
 }
 ```
 
-### 2. Cascade Recovery
+### 2. 级联恢复
 ```go
 // Rebuild dependent forwards when connection recovers
 func (s *ForwardService) handleConnectionRecovery(hostname string) {
@@ -338,7 +338,7 @@ func (s *ForwardService) handleConnectionRecovery(hostname string) {
 }
 ```
 
-### 3. Health Check Metrics
+### 3. 健康检查指标
 ```go
 type HealthMetrics struct {
     LastCheckTime    time.Time
@@ -347,7 +347,7 @@ type HealthMetrics struct {
 }
 ```
 
-### 4. Graceful Shutdown
+### 4. 优雅关闭
 ```go
 func (s *ForwardService) Shutdown(timeout time.Duration) error {
     // Stop accepting new connections
@@ -357,15 +357,15 @@ func (s *ForwardService) Shutdown(timeout time.Duration) error {
 }
 ```
 
-## Conclusion
+## 结论
 
-The simplified architecture achieves:
-- ✅ Clear separation of concerns
-- ✅ Fail-fast error handling
-- ✅ Database-driven state management
-- ✅ Service-layer recovery logic
-- ✅ No resource leaks
-- ✅ Easier testing and debugging
-- ✅ Better observability
+简化架构实现了：
+- ✅ 清晰的关注点分离
+- ✅ 失败快速错误处理
+- ✅ 数据库驱动的状态管理
+- ✅ 服务层恢复逻辑
+- ✅ 无资源泄漏
+- ✅ 更容易测试和调试
+- ✅ 更好的可观察性
 
-All while maintaining the same external API and functionality.
+同时保持相同的外部 API 和功能。
