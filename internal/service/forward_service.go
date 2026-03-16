@@ -287,6 +287,31 @@ func (s *ForwardService) sync() {
 		s.mu.RUnlock()
 
 		if !exists {
+			// Check if this forward has an error status from previous attempt
+			status, err := s.db.GetStatus(fwd.ID)
+			shouldStart := true
+
+			if err == nil && status.Status == "error" {
+				// Forward has error status - apply exponential backoff
+				shouldRebuild, nextRebuildIn := s.shouldRebuild(fwd.ID)
+
+				if !shouldRebuild {
+					zap.L().Debug("Skipping start due to exponential backoff",
+						zap.String("id", fwd.ID),
+						zap.Duration("next_rebuild_in", nextRebuildIn),
+						zap.Int("consecutive_failures", s.consecutiveFailures[fwd.ID]))
+					shouldStart = false
+				} else {
+					zap.L().Info("Starting error forward after backoff",
+						zap.String("id", fwd.ID),
+						zap.Int("consecutive_failures", s.consecutiveFailures[fwd.ID]))
+				}
+			}
+
+			if !shouldStart {
+				continue
+			}
+
 			zap.L().Info("Starting new forward from database",
 				zap.String("id", fwd.ID),
 				zap.String("type", string(fwd.Type)))
@@ -298,6 +323,11 @@ func (s *ForwardService) sync() {
 						zap.String("id", f.ID),
 						zap.Error(err))
 					s.updateStatus(f.ID, "error", err.Error())
+					// Record failure - will trigger exponential backoff for next attempt
+					s.recordRebuildFailure(f.ID)
+				} else {
+					// Start successful - reset failure counter
+					s.recordRebuildSuccess(f.ID)
 				}
 			}(fwd)
 		}
@@ -732,14 +762,17 @@ func (s *ForwardService) shouldRebuild(forwardID string) (shouldRebuild bool, ne
 	// Calculate backoff interval using exponential formula
 	backoffInterval := s.calculateBackoff(failures)
 
-	// If never rebuilt before, allow immediately
+	// If never rebuilt before, allow immediately and mark rebuild time
 	if !hasLastTime {
+		s.lastRebuildTime[forwardID] = time.Now()
 		return true, 0
 	}
 
 	// Check if enough time has passed since last rebuild
 	elapsed := time.Since(lastTime)
 	if elapsed >= backoffInterval {
+		// Update last rebuild time to now
+		s.lastRebuildTime[forwardID] = time.Now()
 		return true, 0
 	}
 
@@ -795,6 +828,11 @@ func (s *ForwardService) recordRebuildSuccess(forwardID string) {
 }
 
 // rebuildErrorForward rebuilds a forward that has StatusError
+//
+// This method performs a single rebuild attempt and relies on the sync loop's
+// exponential backoff mechanism for retry control. This maintains consistency
+// with the simplified architecture where forwards fail fast and recovery is
+// managed at the service layer.
 func (s *ForwardService) rebuildErrorForward(forwardID string, wrapper ForwardWrapper) {
 	// Record rebuild start time for backoff calculation
 	s.mu.Lock()
@@ -826,46 +864,24 @@ func (s *ForwardService) rebuildErrorForward(forwardID string, wrapper ForwardWr
 		return
 	}
 
-	// Step 4: Start new forward with fast retry for rebuild scenario
-	// Rebuild scenario requires faster retry than initial startup
-	maxRetries := 10              // max 10 retries
-	retryDelay := 3 * time.Second // 3s delay between retries
-
-	for attempt := 0; attempt < maxRetries; attempt++ {
-		if attempt > 0 {
-			zap.L().Info("Retrying rebuild",
-				zap.String("id", forwardID),
-				zap.Int("attempt", attempt+1),
-				zap.Duration("delay", retryDelay))
-			time.Sleep(retryDelay)
-		}
-
-		if err := s.startForward(dbForward); err != nil {
-			if attempt == maxRetries-1 {
-				// All retries failed
-				zap.L().Error("Failed to rebuild forward after all retries",
-					zap.String("id", forwardID),
-					zap.Int("attempts", maxRetries),
-					zap.Error(err))
-				s.updateStatus(forwardID, "error", err.Error())
-
-				// Record failure - will trigger exponential backoff for next rebuild attempt
-				s.recordRebuildFailure(forwardID)
-				return
-			}
-			// Continue to next retry
-			continue
-		}
-
-		// Rebuild successful
-		zap.L().Info("Forward rebuilt successfully",
+	// Step 4: Start new forward (single attempt - sync loop handles retries via exponential backoff)
+	if err := s.startForward(dbForward); err != nil {
+		zap.L().Error("Failed to rebuild forward",
 			zap.String("id", forwardID),
-			zap.Int("attempts", attempt+1))
+			zap.Error(err))
+		s.updateStatus(forwardID, "error", err.Error())
 
-		// Record success - resets consecutive failure counter
-		s.recordRebuildSuccess(forwardID)
+		// Record failure - will trigger exponential backoff for next rebuild attempt
+		s.recordRebuildFailure(forwardID)
 		return
 	}
+
+	// Rebuild successful
+	zap.L().Info("Forward rebuilt successfully",
+		zap.String("id", forwardID))
+
+	// Record success - resets consecutive failure counter
+	s.recordRebuildSuccess(forwardID)
 }
 
 // updateStatus updates the status of a forward in database
