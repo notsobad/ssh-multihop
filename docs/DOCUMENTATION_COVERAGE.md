@@ -24,8 +24,8 @@
 | Document            | Status    | Location               |
 |---------------------|-----------|------------------------|
 | README              | ✅ Current | /README.md             |
-| Architecture        | ✅ Current | /ARCHITECTURE.md       |
-| SETUID Support      | ✅ Current | /SETUID_SUPPORT.md     |
+| Architecture        | ✅ Current | /docs/architecture.md  |
+| SETUID Support      | ✅ Archived | /docs/archive/setuid-support-implementation.md |
 | CLAUDE.md           | ✅ Current | /CLAUDE.md             |
 | API Reference       | ✅ Current | /docs/api/REFERENCE.md |
 | Documentation Std   | ✅ Current | /docs/DOCUMENTATION_STANDARDS.md |

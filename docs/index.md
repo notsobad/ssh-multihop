@@ -3,8 +3,8 @@
 ## 用户指南
 
 - **[README](../README.md)** - 项目概述和快速入门
-- **[架构](../ARCHITECTURE.md)** - 系统架构和设计原则
-- **[setuid/setgid 支持](../SETUID_SUPPORT.md)** - 使用提升权限运行
+- **[架构](architecture.md)** - 系统架构和设计原则
+- **[setuid/setgid 支持](archive/setuid-support-implementation.md)** - 使用提升权限运行
 
 ## 开发者文档
 

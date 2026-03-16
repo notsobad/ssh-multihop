@@ -142,7 +142,7 @@ API 层      → internal/api/
 
 3. **完善文档**
    - 更新 README 中的项目结构说明
-   - 添加 `docs/ARCHITECTURE.md` 说明各层职责
+   - 添加 `docs/architecture.md` 说明各层职责 ✅ (已完成)
    - 更新 API 文档中的导入路径示例
 
 ### 🟢 低优先级（可选）

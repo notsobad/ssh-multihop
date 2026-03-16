@@ -48,8 +48,8 @@ make coverage          # Generate coverage report
 
 ### Primary Documentation
 - **[README.md](README.md)** - Project overview and quick start
-- **[ARCHITECTURE.md](ARCHITECTURE.md)** - System architecture and design principles
-- **[SETUID_SUPPORT.md](SETUID_SUPPORT.md)** - Running with elevated privileges
+- **[docs/architecture.md](docs/architecture.md)** - System architecture and design principles
+- **[docs/archive/setuid-support-implementation.md](docs/archive/setuid-support-implementation.md)** - Running with elevated privileges
 
 ### Developer Documentation
 - **[docs/](docs/)** - Comprehensive developer documentation
@@ -76,7 +76,7 @@ Key principles:
 3. No self-healing logic inside Forward implementations
 4. Database is single source of truth for configuration
 
-See `ARCHITECTURE.md` for detailed design rationale.
+See `docs/architecture.md` for detailed design rationale.
 
 ### Forward Types
 
@@ -172,7 +172,7 @@ The tool parses OpenSSH config with ProxyJump support:
 
 ## setuid/setgid Support
 
-The binary correctly handles elevated privileges. See `SETUID_SUPPORT.md` for details.
+The binary correctly handles elevated privileges. See `docs/archive/setuid-support-implementation.md` for details.
 
 ## Common Patterns to Follow
 

@@ -1,11 +1,10 @@
 # SSH Multi-Hop Port Forwarding Tool
 
-强大的 SSH 多跳端口转发工具，提供统一的 CLI 接口和守护进程模式。
+强大的 SSH 多跳端口转发工具，提供守护进程模式和 REST API。
 
 ## 功能特性
 
 - **多跳隧道**：自动解析支持 ProxyJump 的 OpenSSH 配置
-- **统一 CLI**：简单的主机发现和隧道映射命令
 - **守护进程模式**：带 REST API 的后台服务，用于持久化转发
 - **自动重连**：具有指数退避的自动连接恢复
 - **纯 Go SSH Agent**：内置 SSH agent（无需外部进程）
@@ -18,23 +17,12 @@
 ```bash
 # Build
 make build
-
-# Or install
-make install
 ```
 
 ### 基本使用
 
 ```bash
-# 列出 SSH 配置中的所有主机
-ssh-multihop list-hosts
-
-# 创建端口映射
-ssh-multihop map \
-  --forward 127.0.0.1:8888@local \
-  --to 127.0.0.1:8888@vmr.u24
-
-# 启动守护进程
+# 启动守护进程（带 REST API）
 ssh-multihop daemon --port 8080
 ```
 
@@ -51,7 +39,7 @@ ssh-multihop daemon --port 8080
 make test
 
 # 运行集成测试
-go test ./... -tags=integration
+make test-integration
 ```
 
 ## License

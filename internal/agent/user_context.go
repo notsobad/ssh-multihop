@@ -78,25 +78,42 @@ func (uc *UserContext) GetSSHDir() string {
 }
 
 // GetAgentSocketPath returns the path to the agent socket file.
-// The socket is placed in the user's home directory for proper permissions.
+// The socket is placed in a temporary directory for better portability.
+// Priority: XDG_RUNTIME_DIR (if set) > /tmp > $HOME/.ssh-multihop/agent
 func (uc *UserContext) GetAgentSocketPath() string {
-	agentDir := filepath.Join(uc.HomeDir, ".ssh-multihop", "agent")
-	// Use PID for uniqueness
+	// Try XDG_RUNTIME_DIR first (systemd sets this, guarantees per-user isolation)
+	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
+		agentDir := filepath.Join(runtimeDir, "ssh-multihop")
+		pid := os.Getpid()
+		return filepath.Join(agentDir, fmt.Sprintf("agent.%d.sock", pid))
+	}
+
+	// Fallback to system temp directory
+	agentDir := filepath.Join(os.TempDir(), fmt.Sprintf("ssh-multihop-%d", uc.UID))
 	pid := os.Getpid()
 	return filepath.Join(agentDir, fmt.Sprintf("agent.%d.sock", pid))
 }
 
 // GetAgentDir returns the directory where agent sockets are stored.
 func (uc *UserContext) GetAgentDir() string {
-	return filepath.Join(uc.HomeDir, ".ssh-multihop", "agent")
+	// Try XDG_RUNTIME_DIR first (systemd sets this, guarantees per-user isolation)
+	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
+		return filepath.Join(runtimeDir, "ssh-multihop")
+	}
+
+	// Fallback to system temp directory
+	return filepath.Join(os.TempDir(), fmt.Sprintf("ssh-multihop-%d", uc.UID))
 }
 
 // EnsureAgentDir creates the agent directory if it doesn't exist.
 func (uc *UserContext) EnsureAgentDir() error {
 	agentDir := uc.GetAgentDir()
 	if err := os.MkdirAll(agentDir, 0700); err != nil {
-		return fmt.Errorf("failed to create agent directory: %w", err)
+		return fmt.Errorf("failed to create agent directory %s: %w", agentDir, err)
 	}
+	zap.L().Debug("Agent directory ensured",
+		zap.String("dir", agentDir),
+		zap.Int("uid", uc.UID))
 	return nil
 }
 

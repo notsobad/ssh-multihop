@@ -344,7 +344,7 @@ The system implements **simplified architecture** where:
 3. Forwards fail fast on errors and set database status to `"error"`
 4. Service layer sync loop (every 5s) detects and rebuilds error forwards
 
-See [ARCHITECTURE.md](../../ARCHITECTURE.md) for details.
+See [architecture.md](../architecture.md) for details.
 
 ### Auto-Recovery
 

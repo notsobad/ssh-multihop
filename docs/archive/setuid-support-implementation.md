@@ -150,7 +150,7 @@ sudo /tmp/test_setuid_real.sh
 5. 清理测试工件
 
 **预期结果（使用 sudo 运行时）：**
-- Agent socket：`~testuser/.ssh-multihop/agent/agent.PID.sock`
+- Agent socket：`/tmp/ssh-multihop-UID/agent.PID.sock` 或 `$XDG_RUNTIME_DIR/ssh-multihop/agent.PID.sock`
 - 数据库：`~testuser/.ssh-multihop/ssh-multihop-fwd.db`
 - 所有者：`testuser`（不是 root）
 - 无效的 SSH_AUTH_SOCK：被检测并忽略
