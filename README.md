@@ -40,8 +40,9 @@ ssh-multihop daemon --port 8080
 
 ## 文档
 
-- **[ARCHITECTURE.md](ARCHITECTURE.md)** - 系统架构和设计原则
-- **[docs/](docs/)** - 更多文档（API 参考、测试指南）
+- **[系统架构](docs/architecture.md)** - 简化的 Forward 架构设计
+- **[API 参考](docs/api/REFERENCE.md)** - REST API 文档
+- **[docs/](docs/)** - 完整文档（测试指南、开发文档）
 
 ## 开发
 
@@ -51,9 +52,6 @@ make test
 
 # 运行集成测试
 go test ./... -tags=integration
-
-# 为所有平台构建
-make build-all
 ```
 
 ## License

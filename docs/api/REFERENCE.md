@@ -365,10 +365,6 @@ Use the test scripts in `docs/scripts/`:
 
 # Test API endpoints
 ./docs/scripts/test-api.sh
-
-# Test daemon mode
-./docs/scripts/test-daemon.sh
-
-# Test simplified architecture
-./docs/scripts/test-simplified-architecture.sh
 ```
+
+For more test examples, see the test scripts in `docs/scripts/` directory.

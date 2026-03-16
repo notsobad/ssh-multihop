@@ -158,10 +158,10 @@ go test ./internal/api -tags=integration -v
 ```
 
 Test scripts in `docs/scripts/`:
-- `test-7-scenarios.sh` - Common usage scenarios
+- `test-7-scenarios.sh` - Common usage scenarios (comprehensive 7-scenario test)
 - `test-api.sh` - API endpoint tests
-- `test-daemon.sh` - Daemon mode tests
-- `test-simplified-architecture.sh` - Architecture verification
+
+Historical test scripts are archived in `docs/archive/scripts/`
 
 ## SSH Config Integration
 

@@ -3,24 +3,32 @@
 ## 文件命名约定
 
 ### 根目录 (`/`)
-面向用户的文档：
+仅保留面向用户的文档：
 - `README.md` - 项目概述和快速入门
-- `ARCHITECTURE.md` - 系统架构（不是 SIMPLIFIED_ARCHITECTURE.md）
-- `SETUID_SUPPORT.md` - 特定主题文档（特定特性使用全大写）
 - `CLAUDE.md` - Claude Code 项目说明（必需文件）
+
+**原则：** 根目录应该保持简洁，只保留用户首次接触项目时需要看到的文档。
 
 ### `docs/` 目录
 开发者文档：
+- `architecture.md` - 系统架构和设计原则（不是 ARCHITECTURE.md）
 - `index.md` - 文档索引（小写）
 - `api/REFERENCE.md` - API 文档（不是 NEW-API-REFERENCE.md）
-- `guides/<topic>.md` - 操作指南
-- `scripts/README.md` - 测试脚本文档
+- `scripts/README.md` - 测试脚本概述
+- `scripts/<name>-guide.md` - 详细的测试指南（如 test-7-scenarios-guide.md）
+- `DOCUMENTATION_STANDARDS.md` - 本文档
+- `DOCUMENTATION_COVERAGE.md` - 文档覆盖范围
+
+**注意：** 一般性的开发者指南应直接放在 `docs/` 根目录，使用小写命名（如 `deployment.md`）
 
 ### `docs/archive/` 目录
 历史/临时文档：
 - `refactor-summary-<date>.md` - 重构总结
 - `implementation-<feature>-<date>.md` - 实现总结
+- `scripts/<name>.sh` - 已归档的临时测试脚本
 - 命名模式：`<type>-<description>-YYYY-MM-DD.md`
+
+**注意：** 临时测试脚本（如架构验证、特定 bug 修复测试）在完成使命后应移至 `archive/scripts/`
 
 ## 编写风格指南
 
