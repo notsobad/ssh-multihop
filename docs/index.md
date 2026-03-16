@@ -1,35 +1,35 @@
-# Documentation
+# 文档
 
-## User Guides
+## 用户指南
 
-- **[README](../README.md)** - Project overview and quick start
-- **[Architecture](../ARCHITECTURE.md)** - System architecture and design principles
-- **[setuid/setgid Support](../SETUID_SUPPORT.md)** - Running with elevated privileges
+- **[README](../README.md)** - 项目概述和快速入门
+- **[架构](../ARCHITECTURE.md)** - 系统架构和设计原则
+- **[setuid/setgid 支持](../SETUID_SUPPORT.md)** - 使用提升权限运行
 
-## Developer Documentation
+## 开发者文档
 
-### API Reference
-- **[API Reference](api/REFERENCE.md)** - REST API documentation
-  - Address format and semantics
-  - Forward types and validation rules
-  - Example configurations for all scenarios
+### API 参考
+- **[API Reference](api/REFERENCE.md)** - REST API 文档
+  - 地址格式和语义
+  - Forward 类型和验证规则
+  - 所有场景的示例配置
 
-### Guides
-- **[Documentation Standards](DOCUMENTATION_STANDARDS.md)** - How to write and format documentation
-- **[Test Scripts](scripts/README.md)** - Testing guide and script usage
+### 指南
+- **[文档标准](DOCUMENTATION_STANDARDS.md)** - 如何编写和格式化文档
+- **[测试脚本](scripts/README.md)** - 测试指南和脚本使用
 
-## Historical Documentation
+## 历史文档
 
-- **[Archive](archive/)** - Historical implementation notes and refactor summaries
+- **[归档](archive/)** - 历史实现说明和重构总结
 
-## Quick Links
+## 快速链接
 
-### Forward Types
-- `LocalListenToRemote` - SSH -L (local listen to remote service)
-- `RemoteListenToLocal` - SSH -R (remote listen to local service)
-- `RemoteListenToRemote` - Remote-to-remote bridging
+### Forward 类型
+- `LocalListenToRemote` - SSH -L（本地监听远程服务）
+- `RemoteListenToLocal` - SSH -R（远程监听本地服务）
+- `RemoteListenToRemote` - 远程到远程桥接
 
-### Key Components
-- `ForwardService` - Lifecycle management and recovery
-- `Forward interface` - Unified port forwarding API
-- Health checking and graceful shutdown
+### 关键组件
+- `ForwardService` - 生命周期管理和恢复
+- `Forward interface` - 统一的端口转发 API
+- 健康检查和优雅关闭
