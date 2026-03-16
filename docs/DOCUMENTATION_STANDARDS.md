@@ -25,9 +25,12 @@ Historical/temporary documentation:
 ## Writing Style Guidelines
 
 ### Language
-- **Primary Language:** English for all documentation
-- **Exception:** Technical Chinese terms keep original (e.g., "正向代理")
-- **Code comments:** English only
+- **主要语言：** 文档使用中文编写
+- **例外保持英文：** 技术术语、命令、代码、API端点等保持英文
+  - 术语示例：SSH, HTTP, REST API, Forward, Context
+  - 命令示例：`git commit`, `go build`, `./ssh-multihop daemon`
+  - 代码示例：所有代码块中的内容
+- **代码注释：** 英文编写（遵循Go惯例）
 
 ### Markdown Format
 
