@@ -1,45 +1,35 @@
 # Documentation
 
-## Architecture
+## User Guides
 
+- **[README](../README.md)** - Project overview and quick start
 - **[Architecture](../ARCHITECTURE.md)** - System architecture and design principles
-  - Clear separation between Forward instances and ForwardService
-  - Fail-fast error handling
-  - Database-driven state management
-  - Service-layer recovery logic
+- **[setuid/setgid Support](../SETUID_SUPPORT.md)** - Running with elevated privileges
 
-## API Reference
+## Developer Documentation
 
+### API Reference
 - **[API Reference](api/REFERENCE.md)** - REST API documentation
   - Address format and semantics
   - Forward types and validation rules
   - Example configurations for all scenarios
 
-## Project Structure
+### Guides
+- **[Documentation Standards](DOCUMENTATION_STANDARDS.md)** - How to write and format documentation
+- **[Test Scripts](scripts/README.md)** - Testing guide and script usage
 
-- **[Project Structure Review](PROJECT_STRUCTURE_REVIEW.md)** - Go best practices analysis
-  - Current structure evaluation
-  - Improvement recommendations (noted for future reference)
-  - Package organization guidelines
+## Historical Documentation
 
-## Scripts
-
-Test scripts are available in [scripts/](scripts/):
-- `test-7-scenarios.sh` - Comprehensive scenario testing
-- `test-api.sh` - API endpoint testing
-- `test-daemon.sh` - Daemon mode testing
-- `test-simplified-architecture.sh` - Architecture verification
+- **[Archive](archive/)** - Historical implementation notes and refactor summaries
 
 ## Quick Links
 
-- **Forward Types:**
-  - `LocalListenToRemote` - SSH -L (local listen to remote service)
-  - `RemoteListenToLocal` - SSH -R (remote listen to local service)
-  - `RemoteListenToRemote` - Remote-to-remote bridging
-  - `InlineForwardOrchestrator` - Composed forwarding using UDS bridge
+### Forward Types
+- `LocalListenToRemote` - SSH -L (local listen to remote service)
+- `RemoteListenToLocal` - SSH -R (remote listen to local service)
+- `RemoteListenToRemote` - Remote-to-remote bridging
 
-- **Key Components:**
-  - `ForwardService` - Lifecycle management and recovery
-  - `StateManager` - Forward state machines
-  - `Pool` - Worker pool for concurrent execution
-  - `RecoveryManager` - Periodic recovery service
+### Key Components
+- `ForwardService` - Lifecycle management and recovery
+- `Forward interface` - Unified port forwarding API
+- Health checking and graceful shutdown
