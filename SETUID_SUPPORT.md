@@ -1,40 +1,40 @@
-# setuid/setgid Compatibility
+# setuid/setgid 兼容性
 
-## Overview
+## 概述
 
-The daemon now supports running with setuid/setgid permissions, following the same approach as v1. This ensures reliable operation when the binary is executed with elevated or different user permissions.
+守护进程现在支持使用 setuid/setgid 权限运行，采用与 v1 相同的方法。这确保当二进制文件以提升权限或不同用户权限执行时可靠运行。
 
-## What is setuid/setgid?
+## 什么是 setuid/setgid？
 
-**setuid** (set user ID) and **setgid** (set group ID) are Unix permissions that allow users to execute a program with the permissions of the program's owner or group.
+**setuid**（设置用户 ID）和 **setgid**（设置组 ID）是 Unix 权限，允许用户以程序所有者或组的权限执行程序。
 
-Common use cases:
-- Privilege escalation (e.g., `sudo`)
-- Running daemons as specific users
-- Shared service accounts
-- Security isolation
+常见用例：
+- 权限提升（例如 `sudo`）
+- 以特定用户运行守护进程
+- 共享服务账户
+- 安全隔离
 
-## The Problem
+## 问题
 
-When a program runs with setuid/setgid:
-- Environment variables (like `HOME`) may be stale or incorrect
-- `os.UserHomeDir()` relies on environment variables
-- This can cause the daemon to use wrong paths or fail to access files
+当程序使用 setuid/setgid 运行时：
+- 环境变量（如 `HOME`）可能过时或不正确
+- `os.UserHomeDir()` 依赖环境变量
+- 这可能导致守护进程使用错误的路径或无法访问文件
 
-**Example:**
+**示例：**
 ```bash
-# If you run:
+# 如果运行：
 sudo -u otheruser ssh-multihop daemon
 
-# The HOME env var might still be /root instead of /home/otheruser
-# This causes files to be created in wrong location
+# HOME 环境变量可能仍然是 /root 而不是 /home/otheruser
+# 这导致文件在错误的位置创建
 ```
 
-## The Solution
+## 解决方案
 
-Use `utils.UserHomeDir()` instead of `os.UserHomeDir()` or environment variables.
+使用 `utils.UserHomeDir()` 而不是 `os.UserHomeDir()` 或环境变量。
 
-### How `utils.UserHomeDir()` Works
+### `utils.UserHomeDir()` 如何工作
 
 ```go
 func UserHomeDir() (string, error) {
@@ -49,17 +49,17 @@ func UserHomeDir() (string, error) {
 }
 ```
 
-**Key differences:**
-- `user.Current()` queries `/etc/passwd` directly
-- Uses **effective UID** (the user the process is running as)
-- Does not rely on `HOME` environment variable
-- More reliable in setuid/setgid scenarios
+**关键区别：**
+- `user.Current()` 直接查询 `/etc/passwd`
+- 使用 **effective UID**（进程运行的用户）
+- 不依赖 `HOME` 环境变量
+- 在 setuid/setgid 场景中更可靠
 
-## Implementation Details
+## 实现细节
 
-### Changes to `cmd/ssh-multihop/daemon.go`
+### `cmd/ssh-multihop/daemon.go` 的更改
 
-**Before:**
+**之前：**
 ```go
 var daemonCommand = &cli.Command{
     Flags: []cli.Flag{
@@ -71,7 +71,7 @@ var daemonCommand = &cli.Command{
 }
 ```
 
-**After:**
+**之后：**
 ```go
 import (
     "path/filepath"
@@ -99,93 +99,93 @@ func runDaemon(c *cli.Context) error {
 }
 ```
 
-### Benefits
+### 优势
 
-1. **Reliable path resolution**: Always uses correct user home directory
-2. **Permission safety**: Database created with correct ownership
-3. **Environment independent**: Works even if HOME env var is wrong
-4. **Setuid compatible**: Queries passwd database using effective UID
+1. **可靠的路径解析**：始终使用正确的用户主目录
+2. **权限安全**：使用正确的所有权创建数据库
+3. **独立于环境**：即使 HOME 环境变量错误也能工作
+4. **Setuid 兼容**：使用 effective UID 查询 passwd 数据库
 
-## Testing
+## 测试
 
-### Important Disclaimer
+### 重要免责声明
 
-⚠️ **Real setuid/setgid testing REQUIRES sudo permissions to actually switch users.**
+⚠️ **真正的 setuid/setgid 测试需要 sudo 权限才能实际切换用户。**
 
-The tests shown here verify the **code implementation** (using `utils.UserHomeDir()`), but cannot fully verify **runtime behavior** without actually executing with different UIDs.
+这里显示的测试验证了**代码实现**（使用 `utils.UserHomeDir()`），但无法完全验证**运行时行为**，除非实际使用不同的 UID 执行。
 
-### What We Can Verify (Without Sudo)
+### 我们可以验证的内容（无需 Sudo）
 
-Code-level verification:
+代码级验证：
 ```
-✓ daemon.go uses utils.UserHomeDir()
-✓ Default path uses user home directory
-✓ Database directory created with correct permissions (0755)
-✓ Agent socket moved to user home (not /tmp)
-✓ SSH_AUTH_SOCK validation added
+✓ daemon.go 使用 utils.UserHomeDir()
+✓ 默认路径使用用户主目录
+✓ 使用正确的权限创建数据库目录（0755）
+✓ Agent socket 移动到用户主目录（不是 /tmp）
+✓ 添加了 SSH_AUTH_SOCK 验证
 ```
 
-### What We CANNOT Verify (Without Sudo)
+### 我们无法验证的内容（无需 Sudo）
 
-Runtime behavior requiring actual UID changes:
-- ❌ File ownership when run as different user
-- ❌ Agent socket accessibility across UID boundaries
-- ❌ SSH_AUTH_SOCK permission errors in setuid context
-- ❌ Home directory resolution with effective UID
+需要实际 UID 更改的运行时行为：
+- ❌ 以不同用户运行时的文件所有权
+- ❌ 跨 UID 边界的 Agent socket 可访问性
+- ❌ setuid 上下文中的 SSH_AUTH_SOCK 权限错误
+- ❌ 使用 effective UID 解析主目录
 
-### Real Testing (Requires Sudo)
+### 真实测试（需要 Sudo）
 
-To properly test setuid/setgid scenarios:
+要正确测试 setuid/setgid 场景：
 
 ```bash
 # Run the real test script
 sudo /tmp/test_setuid_real.sh
 ```
 
-This script will:
-1. Create a test user
-2. Run daemon as that user with `sudo -u`
-3. Verify file ownership and locations
-4. Test invalid SSH_AUTH_SOCK handling
-5. Clean up test artifacts
+此脚本将：
+1. 创建测试用户
+2. 使用 `sudo -u` 以该用户运行守护进程
+3. 验证文件所有权和位置
+4. 测试无效的 SSH_AUTH_SOCK 处理
+5. 清理测试工件
 
-**Expected results (when run with sudo):**
-- Agent socket: `~testuser/.ssh-multihop/agent/agent.PID.sock`
-- Database: `~testuser/.ssh-multihop/ssh-multihop-fwd.db`
-- Owner: `testuser` (not root)
-- Invalid SSH_AUTH_SOCK: Detected and ignored
+**预期结果（使用 sudo 运行时）：**
+- Agent socket：`~testuser/.ssh-multihop/agent/agent.PID.sock`
+- 数据库：`~testuser/.ssh-multihop/ssh-multihop-fwd.db`
+- 所有者：`testuser`（不是 root）
+- 无效的 SSH_AUTH_SOCK：被检测并忽略
 
-### Manual Testing (If You Have Sudo)
+### 手动测试（如果您有 Sudo）
 
-**Normal execution:**
+**正常执行：**
 ```bash
 $ /tmp/ssh-multihop-v2 daemon
 # Creates: ~/.ssh-multihop/ssh-multihop-fwd.db
 # Owner: your-user
 ```
 
-**With sudo (simulating setuid):**
+**使用 sudo（模拟 setuid）：**
 ```bash
 $ sudo -u otheruser /tmp/ssh-multihop-v2 daemon
 # Expected: Creates: ~otheruser/.ssh-multihop/ssh-multihop-fwd.db
 # Expected: Owner: otheruser (not root!)
 ```
 
-## Usage Examples
+## 使用示例
 
-### Default (Recommended)
+### 默认（推荐）
 ```bash
 # Uses ~/.ssh-multihop/ssh-multihop-fwd.db
 ssh-multihop daemon
 ```
 
-### Custom Path
+### 自定义路径
 ```bash
 # Uses specified path (setuid/setgid aware)
 ssh-multihop daemon --db-path /custom/path/database.db
 ```
 
-### Systemd Service
+### Systemd 服务
 ```ini
 [Service]
 User=ssh-multihop
@@ -194,7 +194,7 @@ ExecStart=/usr/bin/ssh-multihop daemon
 # Database will be in ~ssh-multihop/.ssh-multihop/
 ```
 
-## Compatibility Notes
+## 兼容性说明
 
 ### v1 vs v2
 
@@ -205,44 +205,44 @@ ExecStart=/usr/bin/ssh-multihop daemon
 | Directory creation | ✅ Yes | ✅ Yes |
 | setuid/setgid support | ✅ Yes | ✅ Yes |
 
-### Other Files Using `utils.UserHomeDir()`
+### 其他使用 `utils.UserHomeDir()` 的文件
 
-The daemon is consistent with other parts of the codebase:
-- `internal/pkg/connection/builder.go` - SSH key discovery
-- `internal/pkg/connection/builtin_agent.go` - Agent socket location
-- `internal/pkg/config/parser.go` - SSH config parsing
-- `internal/pkg/config/expansion.go` - Environment variable expansion
+守护进程与代码库的其他部分一致：
+- `internal/pkg/connection/builder.go` - SSH 密钥发现
+- `internal/pkg/connection/builtin_agent.go` - Agent socket 位置
+- `internal/pkg/config/parser.go` - SSH 配置解析
+- `internal/pkg/config/expansion.go` - 环境变量扩展
 
-All these components now handle setuid/setgid correctly.
+所有这些组件现在都正确处理 setuid/setgid。
 
-## Security Considerations
+## 安全考虑
 
-### File Permissions
+### 文件权限
 
-Created directories use `0755` (rwxr-xr-x):
-- Owner: read, write, execute
-- Group: read, execute
-- Others: read, execute
+创建的目录使用 `0755` (rwxr-xr-x)：
+- 所有者：读取、写入、执行
+- 组：读取、执行
+- 其他人：读取、执行
 
-Database files inherit default SQLite permissions (0644):
-- Owner: read, write
-- Group: read
-- Others: read
+数据库文件继承默认的 SQLite 权限（0644）：
+- 所有者：读取、写入
+- 组：读取
+- 其他人：读取
 
-### Recommendations
+### 建议
 
-1. **Run as dedicated user**: Create a specific user for the daemon
+1. **以专用用户运行**：为守护进程创建特定用户
    ```bash
    sudo useradd -r -s /bin/false ssh-multihop
    ```
 
-2. **Protect sensitive data**: Ensure proper file permissions
+2. **保护敏感数据**：确保正确的文件权限
    ```bash
    chmod 700 ~/.ssh-multihop
    chmod 600 ~/.ssh-multihop/ssh-multihop-fwd.db
    ```
 
-3. **Use systemd**: For production, use systemd service with user isolation
+3. **使用 systemd**：对于生产环境，使用带有用户隔离的 systemd 服务
    ```ini
    [Service]
    User=ssh-multihop
@@ -251,9 +251,9 @@ Database files inherit default SQLite permissions (0644):
    PrivateTmp=true
    ```
 
-## Troubleshooting
+## 故障排除
 
-### Problem: Database not found
+### 问题：找不到数据库
 ```bash
 # Check actual path:
 ls -la ~/.ssh-multihop/
@@ -263,7 +263,7 @@ whoami
 id
 ```
 
-### Problem: Permission denied
+### 问题：权限被拒绝
 ```bash
 # Check ownership:
 ls -la ~/.ssh-multihop/ssh-multihop-fwd.db
@@ -273,21 +273,21 @@ chown $USER:$USER ~/.ssh-multihop/ssh-multihop-fwd.db
 chmod 600 ~/.ssh-multihop/ssh-multihop-fwd.db
 ```
 
-### Problem: Wrong home directory
+### 问题：错误的主目录
 ```bash
 # Verify utils.UserHomeDir() returns correct path:
 go run -exec echo 'import "fmt"; import "github.com/user/ssh-multihop-fwd/v2/internal/pkg/utils"; func main() { h, _ := utils.UserHomeDir(); fmt.Println(h) }'
 ```
 
-## References
+## 参考
 
 - Go `os/user` package: https://pkg.go.dev/os/user
 - setuid(2) man page: `man 2 setuid`
-- v1 implementation: `/home/shih/test/multi-hop-fwd/internal/utils/userhome.go`
-- v2 implementation: `/home/shih/test/multi-hop-fwd/v2/internal/pkg/utils/userhome.go`
+- v1 实现: `/home/shih/test/multi-hop-fwd/internal/utils/userhome.go`
+- v2 实现: `/home/shih/test/multi-hop-fwd/v2/internal/pkg/utils/userhome.go`
 
-## Summary
+## 总结
 
-✅ **setuid/setgid support is now fully implemented**
+✅ **setuid/setgid 支持现已完全实现**
 
-The daemon correctly handles setuid/setgid scenarios by using `utils.UserHomeDir()`, ensuring reliable operation regardless of how the binary is executed or what environment variables are set.
+守护进程通过使用 `utils.UserHomeDir()` 正确处理 setuid/setgid 场景，确保无论二进制文件如何执行或设置什么环境变量都能可靠运行。

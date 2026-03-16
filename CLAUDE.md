@@ -44,6 +44,23 @@ make coverage          # Generate coverage report
 ./ssh-multihop daemon --port 8080 --db /path/to/db  # Custom database path
 ```
 
+## Documentation
+
+### Primary Documentation
+- **[README.md](README.md)** - Project overview and quick start
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** - System architecture and design principles
+- **[SETUID_SUPPORT.md](SETUID_SUPPORT.md)** - Running with elevated privileges
+
+### Developer Documentation
+- **[docs/](docs/)** - Comprehensive developer documentation
+  - [API Reference](docs/api/REFERENCE.md) - REST API documentation
+  - [Documentation Standards](docs/DOCUMENTATION_STANDARDS.md) - Writing guidelines
+  - [Test Scripts](docs/scripts/README.md) - Testing guide
+  - [Archive](docs/archive/) - Historical documentation
+
+### See Also
+- **[CLAUDE.md](CLAUDE.md)** - This file (project instructions for Claude Code)
+
 ## Architecture
 
 ### Simplified Forward Architecture
@@ -59,7 +76,7 @@ Key principles:
 3. No self-healing logic inside Forward implementations
 4. Database is single source of truth for configuration
 
-See `SIMPLIFIED_ARCHITECTURE.md` for detailed design rationale.
+See `ARCHITECTURE.md` for detailed design rationale.
 
 ### Forward Types
 
@@ -102,7 +119,7 @@ Key endpoints:
 - `DELETE /api/v1/forwards/:id` - Delete forward
 - `GET /api/v1/forwards/:id/status` - Get forward status
 
-See `docs/api/NEW-API-REFERENCE.md` for complete API documentation.
+See `docs/api/REFERENCE.md` for complete API documentation.
 
 ## Key Implementation Patterns
 

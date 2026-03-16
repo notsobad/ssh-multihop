@@ -1,4 +1,7 @@
-// Package utils provides utility functions for the application.
+// Package util provides utility functions for address parsing, SSH helpers, and user home directory resolution.
+//
+// The package handles setuid/setgid scenarios correctly for home directory lookup
+// using direct system database queries instead of environment variables.
 package util
 
 import (

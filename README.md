@@ -1,19 +1,19 @@
 # SSH Multi-Hop Port Forwarding Tool
 
-A powerful SSH multi-hop port forwarding tool with unified CLI interface and daemon mode.
+强大的 SSH 多跳端口转发工具，提供统一的 CLI 接口和守护进程模式。
 
-## Features
+## 功能特性
 
-- **Multi-hop Tunneling**: Automatically parse OpenSSH config with ProxyJump support
-- **Unified CLI**: Simple commands for host discovery and tunnel mapping
-- **Daemon Mode**: Background service with REST API for persistent forwarding
-- **Auto-Reconnection**: Automatic connection recovery with exponential backoff
-- **Pure Go SSH Agent**: Built-in SSH agent (no external processes needed)
-- **setuid/setgid Support**: Runs correctly with elevated privileges
+- **多跳隧道**：自动解析支持 ProxyJump 的 OpenSSH 配置
+- **统一 CLI**：简单的主机发现和隧道映射命令
+- **守护进程模式**：带 REST API 的后台服务，用于持久化转发
+- **自动重连**：具有指数退避的自动连接恢复
+- **纯 Go SSH Agent**：内置 SSH agent（无需外部进程）
+- **setuid/setgid 支持**：正确使用提升权限运行
 
-## Quick Start
+## 快速入门
 
-### Installation
+### 安装
 
 ```bash
 # Build
@@ -23,39 +23,39 @@ make build
 make install
 ```
 
-### Basic Usage
+### 基本使用
 
 ```bash
-# List all hosts from SSH config
+# 列出 SSH 配置中的所有主机
 ssh-multihop list-hosts
 
-# Create a port mapping
+# 创建端口映射
 ssh-multihop map \
   --forward 127.0.0.1:8888@local \
   --to 127.0.0.1:8888@vmr.u24
 
-# Start daemon
+# 启动守护进程
 ssh-multihop daemon --port 8080
 ```
 
-## Documentation
+## 文档
 
-- **[SIMPLIFIED_ARCHITECTURE.md](SIMPLIFIED_ARCHITECTURE.md)** - System architecture and design principles
-- **[docs/](docs/)** - Additional documentation (API reference, testing guides)
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** - 系统架构和设计原则
+- **[docs/](docs/)** - 更多文档（API 参考、测试指南）
 
-## Development
+## 开发
 
 ```bash
-# Run tests
+# 运行测试
 make test
 
-# Run integration tests
+# 运行集成测试
 go test ./... -tags=integration
 
-# Build for all platforms
+# 为所有平台构建
 make build-all
 ```
 
 ## License
 
-See LICENSE file for details.
+详见 LICENSE 文件。
