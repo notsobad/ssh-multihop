@@ -1,85 +1,85 @@
-# Test Scripts
+# 测试脚本
 
-This directory contains integration test scripts for verifying SSH multi-hop functionality.
+此目录包含用于验证 SSH multi-hop 功能的集成测试脚本。
 
-## Prerequisites
+## 前置条件
 
-- SSH multihop daemon running: `./ssh-multihop daemon --port 8080`
-- SSH config with test hosts configured
-- Required Go build tags for integration tests
+- SSH multihop daemon 正在运行：`./ssh-multihop daemon --port 8080`
+- SSH 配置中已配置测试主机
+- 集成测试所需的 Go build tags
 
-## Available Scripts
+## 可用脚本
 
-### Scenario Tests
-- **`test-7-scenarios.sh`** - Comprehensive 7-scenario testing
-  - Tests all forward types
-  - Validates error handling
-  - Run time: ~5 minutes
+### 场景测试
+- **`test-7-scenarios.sh`** - 全面的 7 场景测试
+  - 测试所有 forward 类型
+  - 验证错误处理
+  - 运行时间：约 5 分钟
 
-### API Tests
-- **`test-api.sh`** - REST API endpoint testing
-  - Create, list, delete forwards
-  - Status endpoint validation
-  - Run time: ~2 minutes
+### API 测试
+- **`test-api.sh`** - REST API 端点测试
+  - 创建、列出、删除 forwards
+  - 状态端点验证
+  - 运行时间：约 2 分钟
 
-### Daemon Tests
-- **`test-daemon.sh`** - Daemon mode functionality
-  - Startup and shutdown
-  - Signal handling
-  - Run time: ~3 minutes
+### Daemon 测试
+- **`test-daemon.sh`** - Daemon 模式功能
+  - 启动和关闭
+  - 信号处理
+  - 运行时间：约 3 分钟
 
-### Architecture Tests
-- **`test-simplified-architecture.sh`** - Architecture verification
-  - Fail-fast behavior
-  - Service-layer recovery
-  - Run time: ~4 minutes
+### 架构测试
+- **`test-simplified-architecture.sh`** - 架构验证
+  - 失败快速行为
+  - 服务层恢复
+  - 运行时间：约 4 分钟
 
-### Graceful Shutdown Tests
-- **`test-graceful-shutdown.sh`** - Ctrl+C handling
-  - Context cancellation
-  - Resource cleanup
-  - Run time: ~2 minutes
+### 优雅关闭测试
+- **`test-graceful-shutdown.sh`** - Ctrl+C 处理
+  - Context 取消
+  - 资源清理
+  - 运行时间：约 2 分钟
 
-## Running Tests
+## 运行测试
 
-### Run all tests
+### 运行所有测试
 ```bash
 cd docs/scripts
 ./test-7-scenarios.sh
 ```
 
-### Run specific test
+### 运行特定测试
 ```bash
 cd docs/scripts
 ./test-api.sh
 ```
 
-### Run with verbose output
+### 使用详细输出运行
 ```bash
 bash -x ./test-daemon.sh
 ```
 
-## Helper Scripts
+## 辅助脚本
 
-Three utility scripts for safe port management:
+三个用于安全端口管理的实用脚本：
 
-- **`check-port.sh`** - Check what's using a port (safe inspection, no killing)
-  - Usage: `./check-port.sh [port]`
-  - Exit codes: 0=available, 2=ssh-multihop, 3=other process
+- **`check-port.sh`** - 检查端口使用情况（安全检查，不终止进程）
+  - 用法：`./check-port.sh [port]`
+  - 退出码：0=可用，2=ssh-multihop，3=其他进程
 
-- **`stop-daemon.sh`** - Safely stop ssh-multihop daemon with confirmation
-  - Usage: `./stop-daemon.sh`
-  - Prompts before stopping, graceful shutdown first
+- **`stop-daemon.sh`** - 安全停止 ssh-multihop daemon（需确认）
+  - 用法：`./stop-daemon.sh`
+  - 停止前提示，优先优雅关闭
 
-- **`find-available-port.sh`** - Find an available port automatically
-  - Usage: `./find-available-port.sh [start_port]`
-  - Scans from start_port to start_port+1000
+- **`find-available-port.sh`** - 自动查找可用端口
+  - 用法：`./find-available-port.sh [start_port]`
+  - 从 start_port 扫描到 start_port+1000
 
-These scripts prevent accidental termination of important services.
+这些脚本可防止意外终止重要服务。
 
-## Writing New Tests
+## 编写新测试
 
-Follow this template:
+遵循以下模板：
 ```bash
 #!/bin/bash
 # Test: <description>
@@ -104,17 +104,17 @@ else
 fi
 ```
 
-## Troubleshooting
+## 故障排除
 
-### Port already in use
+### 端口已被占用
 
-**Step 1: Check if ssh-multihop is running**
+**Step 1: 检查 ssh-multihop 是否正在运行**
 ```bash
 # Check for ssh-multihop processes
 ps aux | grep ssh-multihop | grep -v grep
 ```
 
-**Step 2: If ssh-multihop is running, stop it safely**
+**Step 2: 如果 ssh-multihop 正在运行，安全停止它**
 ```bash
 # Find the process
 SSH_MULTIHOP_PID=$(pgrep -f "ssh-multihop daemon")
@@ -133,7 +133,7 @@ if [ -n "$SSH_MULTIHOP_PID" ]; then
 fi
 ```
 
-**Step 3: If port is occupied by other process, choose different port**
+**Step 3: 如果端口被其他进程占用，选择不同的端口**
 ```bash
 # Check what's using port 8080
 lsof -i:8080
@@ -143,13 +143,13 @@ lsof -i:8080
 ./ssh-multihop daemon --port 8081
 ```
 
-**Step 4: Find an available port automatically**
+**Step 4: 自动查找可用端口**
 ```bash
 # Find available port (this script finds one)
 ./find-available-port.sh
 ```
 
-### Database locked
+### 数据库被锁定
 ```bash
 # Check if another daemon is running first
 ps aux | grep ssh-multihop | grep -v grep
@@ -158,7 +158,7 @@ ps aux | grep ssh-multihop | grep -v grep
 rm -f ~/.ssh-multihop/ssh-multihop-fwd.db
 ```
 
-### SSH connection fails
+### SSH 连接失败
 ```bash
 # Test SSH config
 ssh -G vmr.u24
@@ -170,6 +170,6 @@ ssh vmr.u24 "echo 'connection works'"
 ls -la ~/.ssh/id_rsa*
 ```
 
-## See Also
-- [Architecture Documentation](../ARCHITECTURE.md)
-- [API Reference](../api/REFERENCE.md)
+## 参见
+- [架构文档](../ARCHITECTURE.md)
+- [API 参考](../api/REFERENCE.md)
