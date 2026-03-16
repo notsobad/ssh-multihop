@@ -11,7 +11,6 @@ import (
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
-	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -56,88 +55,7 @@ func establishSSHConnection(hopChain []*tunnel.HopConfig) (*ssh.Client, CleanupF
 //
 // The context can be used to cancel the accept loop.
 // Supports both TCP and Unix Domain Socket listeners.
-func acceptConnections(ctx context.Context, listener net.Listener, connCh chan<- net.Conn) error {
-	// Try to set up accept deadline for TCP listeners
-	tcpListener, ok := listener.(*net.TCPListener)
-	if !ok {
-		// For non-TCP listeners (e.g., Unix Domain Socket), use goroutine approach
-		return acceptConnectionsGeneric(ctx, listener, connCh)
-	}
-
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-
-		default:
-			// Set accept deadline to allow checking context
-			if err := tcpListener.SetDeadline(time.Now().Add(1 * time.Second)); err != nil {
-				return fmt.Errorf("failed to set deadline: %w", err)
-			}
-
-			conn, err := listener.Accept()
-			if err != nil {
-				// Timeout is expected (due to deadline)
-				if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
-					continue
-				}
-				// Real error or closed
-				return err
-			}
-
-			// Send connection to channel (non-blocking)
-			select {
-			case connCh <- conn:
-			default:
-				// Channel full or closed, close the connection
-				_ = conn.Close()
-				zap.L().Warn("Connection dropped, channel full")
-			}
-		}
-	}
-}
-
-// acceptConnectionsGeneric accepts connections for listeners that don't support deadlines (e.g., Unix sockets)
-func acceptConnectionsGeneric(ctx context.Context, listener net.Listener, connCh chan<- net.Conn) error {
-	// Use goroutine to handle context cancellation
-	acceptDone := make(chan error, 1)
-
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				acceptDone <- err
-				return
-			}
-
-			// Send connection to channel (non-blocking)
-			select {
-			case connCh <- conn:
-			case <-ctx.Done():
-				_ = conn.Close()
-				return
-			default:
-				// Channel full or closed, close the connection
-				_ = conn.Close()
-				zap.L().Warn("Connection dropped, channel full")
-			}
-		}
-	}()
-
-	// Wait for context cancellation or accept error
-	select {
-	case <-ctx.Done():
-		// Context cancelled, close listener to stop accept goroutine
-		_ = listener.Close()
-		return ctx.Err()
-	case err := <-acceptDone:
-		// Accept error (listener closed or real error)
-		if err.Error() != "use of closed network connection" {
-			return err
-		}
-		return nil
-	}
-}
+// NOTE: Each Forward type now has its own inline acceptConnections implementation.
 
 // bidirectionalCopy copies data bidirectionally between two connections
 //
@@ -180,37 +98,6 @@ func bidirectionalCopy(conn1, conn2 net.Conn) error {
 	}
 
 	return nil
-}
-
-// copyData copies data from src to dst with buffering
-//
-// This is a lower-level utility that provides more control over
-// the copy operation, including buffering and error handling.
-func copyData(dst net.Conn, src net.Conn) (int64, error) {
-	buf := make([]byte, 32*1024) // 32KB buffer
-	var written int64
-
-	for {
-		nr, err := src.Read(buf)
-		if nr > 0 {
-			nw, err := dst.Write(buf[0:nr])
-			if nw > 0 {
-				written += int64(nw)
-			}
-			if err != nil {
-				return written, err
-			}
-			if nr != nw {
-				return written, fmt.Errorf("short write")
-			}
-		}
-		if err != nil {
-			if err.Error() == "EOF" {
-				return written, nil
-			}
-			return written, err
-		}
-	}
 }
 
 // waitForHealthCheck waits for a forward to become healthy

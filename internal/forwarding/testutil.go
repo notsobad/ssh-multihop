@@ -32,18 +32,6 @@ func createTestDB() (*db.Database, error) {
 	return testDB, nil
 }
 
-// waitForStatus waits for a forward to reach a specific status
-func waitForStatus(forward Forward, expectedStatus ForwardStatus, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if forward.Status() == expectedStatus {
-			return nil
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return fmt.Errorf("timeout waiting for status %s (current: %s)", expectedStatus, forward.Status())
-}
-
 // MockForwardStatus is a mock implementation for testing database status updates
 type MockForwardStatus struct {
 	mu     sync.Mutex

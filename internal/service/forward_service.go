@@ -884,11 +884,6 @@ func (s *ForwardService) updateStatus(forwardID, status, errorMsg string) {
 	}
 }
 
-// convertToHopConfigPtrs converts slice of HopConfig to slice of pointers
-func convertToHopConfigPtrs(hops []*tunnel.HopConfig) []*tunnel.HopConfig {
-	return hops
-}
-
 // getHopsForHost resolves a hostname to SSH hop chain
 // Returns empty slice for "local" (no SSH hops needed)
 func (s *ForwardService) getHopsForHost(hostname string) ([]*tunnel.HopConfig, error) {
