@@ -90,7 +90,7 @@ func acceptConnections(ctx context.Context, listener net.Listener, connCh chan<-
 			case connCh <- conn:
 			default:
 				// Channel full or closed, close the connection
-				conn.Close()
+				_ = conn.Close()
 				zap.L().Warn("Connection dropped, channel full")
 			}
 		}
@@ -114,11 +114,11 @@ func acceptConnectionsGeneric(ctx context.Context, listener net.Listener, connCh
 			select {
 			case connCh <- conn:
 			case <-ctx.Done():
-				conn.Close()
+				_ = conn.Close()
 				return
 			default:
 				// Channel full or closed, close the connection
-				conn.Close()
+				_ = conn.Close()
 				zap.L().Warn("Connection dropped, channel full")
 			}
 		}
@@ -128,7 +128,7 @@ func acceptConnectionsGeneric(ctx context.Context, listener net.Listener, connCh
 	select {
 	case <-ctx.Done():
 		// Context cancelled, close listener to stop accept goroutine
-		listener.Close()
+		_ = listener.Close()
 		return ctx.Err()
 	case err := <-acceptDone:
 		// Accept error (listener closed or real error)

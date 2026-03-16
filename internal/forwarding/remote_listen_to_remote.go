@@ -254,7 +254,7 @@ func (inf *RemoteListenToRemote) Start(ctx context.Context) error {
 
 				// Close local listener object (no-op if SSH already closed it)
 				if inf.listener != nil {
-					inf.listener.Close()
+					_ = inf.listener.Close()
 				}
 
 				zap.L().Info("Partial cleanup complete",
@@ -310,7 +310,9 @@ func (inf *RemoteListenToRemote) cleanupMonitor(ctx context.Context) {
 		// Step 2: Close listener FIRST to stop accepting new connections
 		// Note: This will be closed again by SSH connection cleanup (safe no-op)
 		if inf.listener != nil {
-			inf.listener.Close()
+			if err := inf.listener.Close(); err != nil {
+				zap.L().Debug("Error closing listener", zap.Error(err))
+			}
 		}
 
 		// Step 3: Close all active connections
@@ -320,7 +322,7 @@ func (inf *RemoteListenToRemote) cleanupMonitor(ctx context.Context) {
 		for conn := range inf.connMap {
 			zap.L().Debug("Closing active connection",
 				zap.String("remote_addr", conn.RemoteAddr().String()))
-			conn.Close()
+			_ = conn.Close()
 		}
 		inf.connMap = make(map[net.Conn]struct{})
 		inf.connMu.Unlock()
@@ -410,7 +412,11 @@ func (inf *RemoteListenToRemote) acceptLoop(ctx context.Context) {
 
 // handleConnection forwards a single connection from source listener to target
 func (inf *RemoteListenToRemote) handleConnection(sourceConn net.Conn) {
-	defer sourceConn.Close()
+	defer func() {
+		if err := sourceConn.Close(); err != nil {
+			zap.L().Debug("Error closing source connection", zap.Error(err))
+		}
+	}()
 
 	zap.L().Debug("Handling inline connection",
 		zap.String("source_remote", sourceConn.RemoteAddr().String()))
@@ -424,7 +430,11 @@ func (inf *RemoteListenToRemote) handleConnection(sourceConn net.Conn) {
 			zap.Error(err))
 		return
 	}
-	defer targetConn.Close()
+	defer func() {
+		if err := targetConn.Close(); err != nil {
+			zap.L().Debug("Error closing target connection", zap.Error(err))
+		}
+	}()
 
 	// Register connections in active pool for clean shutdown
 	inf.connMu.Lock()

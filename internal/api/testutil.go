@@ -32,9 +32,9 @@ func createTestService(t *testing.T) (*service.ForwardService, *db.Database, fun
 
 	// Cleanup function
 	cleanup := func() {
-		svc.Stop()
-		database.Close()
-		os.RemoveAll(tmpDir)
+		_ = svc.Stop()
+		_ = database.Close()
+		_ = os.RemoveAll(tmpDir)
 	}
 
 	return svc, database, cleanup

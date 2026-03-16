@@ -101,13 +101,17 @@ func runDaemon(c *cli.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize database: %w", err)
 	}
-	defer database.Close()
+	defer func() {
+		if err := database.Close(); err != nil {
+			zap.L().Error("Failed to close database", zap.Error(err))
+		}
+	}()
 
 	// Check if API server port is already in use BEFORE starting any forwards
 	apiAddr := net.JoinHostPort(host, strconv.Itoa(port))
 	conn, err := net.DialTimeout("tcp", apiAddr, 100*time.Millisecond)
 	if err == nil {
-		conn.Close()
+		_ = conn.Close()
 		return fmt.Errorf("API server port %s is already in use by another process", apiAddr)
 	}
 

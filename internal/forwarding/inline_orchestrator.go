@@ -163,7 +163,7 @@ func (ifo *InlineForwardOrchestrator) Start(ctx context.Context) error {
 		zap.String("uds", ifo.udsPath))
 
 	if err := ifo.remoteFwd.Start(innerCtx); err != nil {
-		ifo.localFwd.Stop()
+		_ = ifo.localFwd.Stop()
 		cancel()
 		ifo.setStatus(StatusStopped)
 		return fmt.Errorf("failed to start RemoteForward: %w", err)

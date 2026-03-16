@@ -15,7 +15,7 @@ func findFreePort() (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("failed to find free port: %w", err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 
 	addr := listener.Addr().(*net.TCPAddr)
 	return addr.Port, nil

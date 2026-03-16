@@ -201,7 +201,7 @@ func (lf *LocalListenToRemote) Start(ctx context.Context) error {
 
 				// Close listener
 				if lf.listener != nil {
-					lf.listener.Close()
+					_ = lf.listener.Close()
 				}
 
 				zap.L().Info("Partial cleanup complete",
@@ -297,7 +297,11 @@ func (lf *LocalListenToRemote) acceptLoop(ctx context.Context) {
 
 // handleConnection forwards a single connection
 func (lf *LocalListenToRemote) handleConnection(localConn net.Conn) {
-	defer localConn.Close()
+	defer func() {
+		if err := localConn.Close(); err != nil {
+			zap.L().Debug("Error closing local connection", zap.Error(err))
+		}
+	}()
 
 	// Dial remote via SSH using targetAddr from config
 	remoteConn, err := lf.sshClient.Dial("tcp", lf.targetAddr)
@@ -307,7 +311,11 @@ func (lf *LocalListenToRemote) handleConnection(localConn net.Conn) {
 			zap.Error(err))
 		return
 	}
-	defer remoteConn.Close()
+	defer func() {
+		if err := remoteConn.Close(); err != nil {
+			zap.L().Debug("Error closing remote connection", zap.Error(err))
+		}
+	}()
 
 	// Register connections in active pool for clean shutdown
 	lf.connMu.Lock()
@@ -391,7 +399,9 @@ func (lf *LocalListenToRemote) cleanupMonitor(ctx context.Context) {
 
 		// Step 2: Close listener FIRST to stop accepting new connections
 		if lf.listener != nil {
-			lf.listener.Close()
+			if err := lf.listener.Close(); err != nil {
+				zap.L().Debug("Error closing listener", zap.Error(err))
+			}
 		}
 
 		// Step 3: Close all active connections
@@ -401,7 +411,7 @@ func (lf *LocalListenToRemote) cleanupMonitor(ctx context.Context) {
 		for conn := range lf.activeConns {
 			zap.L().Debug("Closing active connection",
 				zap.String("remote_addr", conn.RemoteAddr().String()))
-			conn.Close()
+			_ = conn.Close()
 		}
 		lf.activeConns = make(map[net.Conn]struct{})
 		lf.connMu.Unlock()
