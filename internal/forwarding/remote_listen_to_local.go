@@ -49,7 +49,7 @@ type RemoteListenToLocal struct {
 	connCleanup CleanupFunc
 	sshClient   *ssh.Client
 	activeConns map[net.Conn]struct{} // Track active connections for clean shutdown
-	connMu      sync.RWMutex           // Protects activeConns
+	connMu      sync.RWMutex          // Protects activeConns
 
 	// UDS support - when set, dial UDS instead of TCP
 	udsPath string

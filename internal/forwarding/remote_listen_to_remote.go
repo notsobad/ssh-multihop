@@ -56,9 +56,9 @@ type RemoteListenToRemote struct {
 	sourceClient  *ssh.Client
 	targetCleanup CleanupFunc
 	targetClient  *ssh.Client
-	listener      net.Listener // Listener on target host for accepting connections
+	listener      net.Listener          // Listener on target host for accepting connections
 	connMap       map[net.Conn]struct{} // Track active connections for clean shutdown
-	connMu        sync.RWMutex            // Protects connMap
+	connMu        sync.RWMutex          // Protects connMap
 
 	// Configuration
 	maxConns int

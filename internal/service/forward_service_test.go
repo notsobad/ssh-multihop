@@ -65,12 +65,12 @@ func TestForwardService_CreateForward(t *testing.T) {
 
 	// Test creating a local_listen_to_remote forward
 	forward := &db.Forward{
-		Type:         db.LocalListenToRemote,
-		ListenHost:   "local",
-		ServiceHost:  "vmr.u24",
-		ListenAddr:   "127.0.0.1:8888",
-		ServiceAddr:  "127.0.0.1:8888",
-		Description:  "Test forward",
+		Type:        db.LocalListenToRemote,
+		ListenHost:  "local",
+		ServiceHost: "vmr.u24",
+		ListenAddr:  "127.0.0.1:8888",
+		ServiceAddr: "127.0.0.1:8888",
+		Description: "Test forward",
 	}
 
 	err := service.CreateForward(forward)
@@ -462,9 +462,9 @@ func TestForwardService_CalculateBackoff(t *testing.T) {
 	service := New(database)
 
 	tests := []struct {
-		failures          int
-		expectedInterval  time.Duration
-		description       string
+		failures         int
+		expectedInterval time.Duration
+		description      string
 	}{
 		{0, 1 * time.Second, "0 failures: 1s base backoff"},
 		{1, 2 * time.Second, "1 failure: 2s"},

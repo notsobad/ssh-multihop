@@ -45,7 +45,7 @@ type LocalListenToRemote struct {
 	connCleanup CleanupFunc
 	sshClient   *ssh.Client
 	activeConns map[net.Conn]struct{} // Track active connections for clean shutdown
-	connMu      sync.RWMutex           // Protects activeConns
+	connMu      sync.RWMutex          // Protects activeConns
 
 	// Health monitoring
 	healthCheckInterval time.Duration
