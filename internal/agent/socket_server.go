@@ -137,9 +137,6 @@ func (s *SocketServer) handleConnection(conn net.Conn) {
 		}
 	}()
 
-	zap.L().Debug("SSH agent client connected",
-		zap.String("remote_addr", conn.RemoteAddr().String()))
-
 	// Serve the agent protocol on this connection
 	// The connection will be closed when the client disconnects
 	// or an error occurs
@@ -150,9 +147,6 @@ func (s *SocketServer) handleConnection(conn net.Conn) {
 				zap.Error(err))
 		}
 	}
-
-	zap.L().Debug("SSH agent client disconnected",
-		zap.String("remote_addr", conn.RemoteAddr().String()))
 }
 
 // isConnectionRefused checks if an error is a connection refused error.

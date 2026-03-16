@@ -498,7 +498,7 @@ func (s *ForwardService) ListStatuses() ([]db.ForwardStatus, error) {
 
 // startForward starts a single forward
 func (s *ForwardService) startForward(fwd *db.Forward) error {
-	zap.L().Info("Starting forward",
+	zap.L().Debug("Starting forward",
 		zap.String("type", string(fwd.Type)),
 		zap.String("listen_host", fwd.ListenHost),
 		zap.String("listen_addr", fwd.ListenAddr),

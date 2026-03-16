@@ -153,7 +153,7 @@ func (rf *RemoteListenToLocal) Start(ctx context.Context) error {
 	}()
 
 	// Establish SSH connections
-	zap.L().Info("Establishing SSH connections for remote forward",
+	zap.L().Debug("Establishing SSH connections for remote forward",
 		zap.String("remote_bind", rf.remoteBindAddr),
 		zap.String("local", fmt.Sprintf("%s:%d", rf.localHost, rf.localPort)))
 
@@ -304,7 +304,7 @@ func (rf *RemoteListenToLocal) handleConnection(remoteConn net.Conn) {
 		}
 	}()
 
-	zap.L().Info("Remote connection accepted",
+	zap.L().Debug("Remote connection accepted",
 		zap.String("remote_addr", remoteConn.RemoteAddr().String()),
 		zap.String("remote_local", remoteConn.LocalAddr().String()))
 
@@ -316,7 +316,7 @@ func (rf *RemoteListenToLocal) handleConnection(remoteConn net.Conn) {
 	if rf.udsPath != "" {
 		// Use Unix Domain Socket
 		localDesc = fmt.Sprintf("unix://%s", rf.udsPath)
-		zap.L().Info("Dialing local UDS",
+		zap.L().Debug("Dialing local UDS",
 			zap.String("uds_path", rf.udsPath))
 		localConn, err = net.Dial("unix", rf.udsPath)
 		if err != nil {
@@ -328,7 +328,7 @@ func (rf *RemoteListenToLocal) handleConnection(remoteConn net.Conn) {
 	} else {
 		// Use TCP - use localAddr from database instead of assembling from host+port
 		localDesc = rf.localAddr
-		zap.L().Info("Dialing local service",
+		zap.L().Debug("Dialing local service",
 			zap.String("local_addr", localDesc))
 		localConn, err = net.Dial("tcp", localDesc)
 		if err != nil {
@@ -361,21 +361,23 @@ func (rf *RemoteListenToLocal) handleConnection(remoteConn net.Conn) {
 		rf.connMu.Unlock()
 	}()
 
-	zap.L().Info("Local connection established",
+	zap.L().Debug("Local connection established",
 		zap.String("local", localDesc),
 		zap.String("local_remote", localConn.RemoteAddr().String()))
 
 	// Bidirectional forwarding
-	zap.L().Info("Starting bidirectional forwarding",
+	zap.L().Debug("Starting bidirectional forwarding",
 		zap.String("remote", remoteConn.RemoteAddr().String()),
 		zap.String("local", localDesc))
 
 	// Start forwarding using utility
 	if err := bidirectionalCopy(remoteConn, localConn); err != nil {
 		zap.L().Info("Forwarding stopped",
+			zap.String("forward", rf.String()),
 			zap.String("error", err.Error()))
 	} else {
-		zap.L().Info("Forwarding completed successfully")
+		zap.L().Info("Forwarding completed successfully",
+			zap.String("forward", rf.String()))
 	}
 }
 
@@ -530,7 +532,7 @@ func (rf *RemoteListenToLocal) startHealthMonitoring(ctx context.Context) {
 		}
 	}()
 
-	zap.L().Info("Health monitoring started",
+	zap.L().Debug("Health monitoring started",
 		zap.String("forward", rf.String()),
 		zap.String("interval", rf.healthCheckInterval.String()))
 }

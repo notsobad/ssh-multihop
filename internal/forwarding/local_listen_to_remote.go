@@ -140,7 +140,7 @@ func (lf *LocalListenToRemote) Start(ctx context.Context) error {
 	}()
 
 	// Establish SSH connections
-	zap.L().Info("Establishing SSH connections for local forward",
+	zap.L().Debug("Establishing SSH connections for local forward",
 		zap.String("bind", lf.bindAddr),
 		zap.String("target", lf.targetAddr))
 
@@ -492,7 +492,7 @@ func (lf *LocalListenToRemote) startHealthMonitoring(ctx context.Context) {
 		}
 	}()
 
-	zap.L().Info("Health monitoring started",
+	zap.L().Debug("Health monitoring started",
 		zap.String("forward", lf.String()),
 		zap.String("interval", lf.healthCheckInterval.String()))
 }

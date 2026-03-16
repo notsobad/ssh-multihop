@@ -215,9 +215,6 @@ func (b *SSHClientConfigBuilder) trySSHAgent() (ssh.AuthMethod, error) {
 
 	// Check if external SSH agent is available
 	externalAvailable := agent.Available()
-	zap.L().Debug("SSH agent availability check",
-		zap.Bool("external_available", externalAvailable),
-		zap.String("SSH_AUTH_SOCK", os.Getenv("SSH_AUTH_SOCK")))
 
 	if !externalAvailable {
 		// Try to initialize built-in agent
@@ -230,12 +227,6 @@ func (b *SSHClientConfigBuilder) trySSHAgent() (ssh.AuthMethod, error) {
 		if !builtInAgent.IsAvailable() {
 			return nil, errors.New("no keys available in SSH agent")
 		}
-
-		zap.L().Debug("Using built-in SSH agent for authentication",
-			zap.String("SSH_AUTH_SOCK", os.Getenv("SSH_AUTH_SOCK")))
-	} else {
-		zap.L().Debug("Using external SSH agent for authentication",
-			zap.String("SSH_AUTH_SOCK", os.Getenv("SSH_AUTH_SOCK")))
 	}
 
 	// Use a callback that connects to the agent each time

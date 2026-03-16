@@ -18,6 +18,7 @@ import (
 	"github.com/hallelujah-shih/ssh-multihop/internal/util"
 	"github.com/urfave/cli/v2"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 func init() {
@@ -29,6 +30,45 @@ func init() {
 		os.Exit(1)
 	}
 	zap.ReplaceGlobals(logger)
+}
+
+// configureLogger reconfigures the global logger based on the specified log level.
+func configureLogger(level string) error {
+	// Map string level to zap.AtomicLevel
+	var zapLevel zap.AtomicLevel
+	switch level {
+	case "debug":
+		zapLevel = zap.NewAtomicLevelAt(zap.DebugLevel)
+	case "info":
+		zapLevel = zap.NewAtomicLevelAt(zap.InfoLevel)
+	case "warn", "warning":
+		zapLevel = zap.NewAtomicLevelAt(zap.WarnLevel)
+	case "error":
+		zapLevel = zap.NewAtomicLevelAt(zap.ErrorLevel)
+	case "fatal":
+		zapLevel = zap.NewAtomicLevelAt(zap.FatalLevel)
+	default:
+		return fmt.Errorf("invalid log level: %s (must be debug, info, warn, error, or fatal)", level)
+	}
+
+	// Create encoder config with development settings for better readability
+	encoderConfig := zap.NewDevelopmentEncoderConfig()
+	encoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
+	encoderConfig.EncodeLevel = zapcore.CapitalLevelEncoder
+
+	// Build logger with the specified level
+	logger := zap.New(
+		zapcore.NewCore(
+			zapcore.NewConsoleEncoder(encoderConfig),
+			zapcore.AddSync(os.Stdout),
+			zapLevel,
+		),
+	)
+
+	// Replace global logger
+	zap.ReplaceGlobals(logger)
+
+	return nil
 }
 
 var daemonCommand = &cli.Command{
@@ -49,6 +89,11 @@ var daemonCommand = &cli.Command{
 			Usage: "API server port",
 			Value: 8080,
 		},
+		&cli.StringFlag{
+			Name:  "log-level",
+			Usage: "Log level (debug, info, warn, error, fatal)",
+			Value: "info",
+		},
 	},
 	Action: func(c *cli.Context) error {
 		return runDaemon(c)
@@ -56,6 +101,12 @@ var daemonCommand = &cli.Command{
 }
 
 func runDaemon(c *cli.Context) error {
+	// Configure logger based on --log-level flag
+	logLevel := c.String("log-level")
+	if err := configureLogger(logLevel); err != nil {
+		return fmt.Errorf("failed to configure logger: %w", err)
+	}
+
 	// Get configuration
 	dbPath := c.String("db")
 	host := c.String("host")

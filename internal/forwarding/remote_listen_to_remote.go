@@ -172,7 +172,7 @@ func (inf *RemoteListenToRemote) Start(ctx context.Context) error {
 	}()
 
 	// Establish SSH connections to source
-	zap.L().Info("Establishing SSH connections to source for inline forward",
+	zap.L().Debug("Establishing SSH connections to source for inline forward",
 		zap.String("source", fmt.Sprintf("%s:%d", inf.sourceHost, inf.sourcePort)))
 
 	sourceClient, sourceCleanup, err := establishSSHConnection(inf.sourceHop)
@@ -184,7 +184,7 @@ func (inf *RemoteListenToRemote) Start(ctx context.Context) error {
 	}
 
 	// Establish SSH connections to target
-	zap.L().Info("Establishing SSH connections to target for inline forward",
+	zap.L().Debug("Establishing SSH connections to target for inline forward",
 		zap.String("target", fmt.Sprintf("%s:%d", inf.targetHost, inf.targetPort)))
 
 	targetClient, targetCleanup, err := establishSSHConnection(inf.targetHop)
@@ -565,7 +565,7 @@ func (inf *RemoteListenToRemote) startHealthMonitoring(ctx context.Context) {
 		}
 	}()
 
-	zap.L().Info("Health monitoring started",
+	zap.L().Debug("Health monitoring started",
 		zap.String("forward", inf.String()),
 		zap.String("interval", inf.healthCheckInterval.String()))
 }
