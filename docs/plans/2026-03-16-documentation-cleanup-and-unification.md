@@ -569,14 +569,54 @@ fi
 ## Troubleshooting
 
 ### Port already in use
+
+**Step 1: Check if ssh-multihop is running**
 ```bash
-# Find and kill process
-lsof -ti:8080 | xargs kill -9
+# Check for ssh-multihop processes
+ps aux | grep ssh-multihop | grep -v grep
+```
+
+**Step 2: If ssh-multihop is running, stop it safely**
+```bash
+# Find the process
+SSH_MULTIHOP_PID=$(pgrep -f "ssh-multihop daemon")
+
+# If found, stop gracefully
+if [ -n "$SSH_MULTIHOP_PID" ]; then
+    echo "Stopping ssh-multihop daemon (PID: $SSH_MULTIHOP_PID)"
+    kill -TERM $SSH_MULTIHOP_PID  # Graceful shutdown first
+    sleep 2
+
+    # If still running, force kill
+    if ps -p $SSH_MULTIHOP_PID > /dev/null; then
+        echo "Force killing ssh-multihop daemon"
+        kill -9 $SSH_MULTIHOP_PID
+    fi
+fi
+```
+
+**Step 3: If port is occupied by other process, choose different port**
+```bash
+# Check what's using port 8080
+lsof -i:8080
+
+# If it's NOT ssh-multihop, DO NOT KILL IT!
+# Instead, use a different port:
+./ssh-multihop daemon --port 8081
+```
+
+**Step 4: Find an available port automatically**
+```bash
+# Find available port (this script finds one)
+./docs/scripts/find-available-port.sh
 ```
 
 ### Database locked
 ```bash
-# Remove old database
+# Check if another daemon is running first
+ps aux | grep ssh-multihop | grep -v grep
+
+# If no daemon running, remove stale lock
 rm -f ~/.ssh-multihop/ssh-multihop-fwd.db
 ```
 
@@ -584,6 +624,12 @@ rm -f ~/.ssh-multihop/ssh-multihop-fwd.db
 ```bash
 # Test SSH config
 ssh -G vmr.u24
+
+# Test connection directly
+ssh vmr.u24 "echo 'connection works'"
+
+# Check SSH key permissions
+ls -la ~/.ssh/id_rsa*
 ```
 
 ## See Also
@@ -602,6 +648,227 @@ chmod +x docs/scripts/*.sh
 ```bash
 git add docs/scripts/README.md
 git commit -m "docs: add comprehensive test scripts documentation"
+```
+
+---
+
+### Task 5.5: Create Safe Port Helper Script
+
+**Files:**
+- Create: `docs/scripts/find-available-port.sh`
+- Create: `docs/scripts/stop-daemon.sh`
+
+**Step 1: Create find-available-port.sh helper**
+
+Create file: `docs/scripts/find-available-port.sh`
+
+```bash
+#!/bin/bash
+# Find an available port starting from a given port
+# Usage: find-available-port.sh [start_port]
+# Default start port: 8080
+
+START_PORT=${1:-8080}
+END_PORT=9080  # Try up to 1000 ports above start
+
+for port in $(seq $START_PORT $END_PORT); do
+    if ! lsof -i:$port > /dev/null 2>&1; then
+        echo $port
+        exit 0
+    fi
+done
+
+echo "ERROR: No available port found in range $START_PORT-$END_PORT" >&2
+exit 1
+```
+
+**Step 2: Create safe daemon stop script**
+
+Create file: `docs/scripts/stop-daemon.sh`
+
+```bash
+#!/bin/bash
+# Safely stop ssh-multihop daemon
+# Usage: stop-daemon.sh
+
+echo "Checking for ssh-multihop daemon processes..."
+
+# Find ssh-multihop daemon processes
+SSH_MULTIHOP_PIDS=$(pgrep -f "ssh-multihop daemon")
+
+if [ -z "$SSH_MULTIHOP_PIDS" ]; then
+    echo "✓ No ssh-multihop daemon running"
+    exit 0
+fi
+
+echo "Found ssh-multihop daemon process(es):"
+echo "$SSH_MULTIHOP_PIDS"
+
+# Confirm before killing
+read -p "Stop these daemon(s)? [y/N] " -n 1 -r
+echo
+if [[ $REPLY =~ ^[Yy]$ ]]; then
+    for PID in $SSH_MULTIHOP_PIDS; do
+        echo "Stopping PID $PID gracefully..."
+        kill -TERM $PID
+
+        # Wait up to 5 seconds for graceful shutdown
+        for i in {1..5}; do
+            if ! ps -p $PID > /dev/null 2>&1; then
+                echo "✓ Process $PID stopped gracefully"
+                break
+            fi
+            sleep 1
+        done
+
+        # Force kill if still running
+        if ps -p $PID > /dev/null 2>&1; then
+            echo "⚠ Process $PID did not stop gracefully, force killing..."
+            kill -9 $PID
+            echo "✓ Process $PID force killed"
+        fi
+    done
+
+    # Verify no processes left
+    REMAINING=$(pgrep -f "ssh-multihop daemon")
+    if [ -z "$REMAINING" ]; then
+        echo "✓ All ssh-multihop daemons stopped"
+    else
+        echo "✗ Some processes still running: $REMAINING"
+        exit 1
+    fi
+else
+    echo "✗ Cancelled"
+    exit 1
+fi
+```
+
+**Step 3: Create check-port.sh helper**
+
+Create file: `docs/scripts/check-port.sh`
+
+```bash
+#!/bin/bash
+# Check what process is using a port
+# Usage: check-port.sh [port]
+# Default port: 8080
+
+PORT=${1:-8080}
+
+echo "Checking what's using port $PORT..."
+
+# Check if anything is using the port
+PORT_USER=$(lsof -i:$PORT -t)
+
+if [ -z "$PORT_USER" ]; then
+    echo "✓ Port $PORT is available"
+    exit 0
+fi
+
+echo "⚠ Port $PORT is occupied by:"
+lsof -i:$PORT
+
+# Check if it's ssh-multihop
+if ps -p $PORT_USER -o command= | grep -q "ssh-multihop"; then
+    echo ""
+    echo "This is ssh-multihop daemon. Safe to stop with:"
+    echo "  ./docs/scripts/stop-daemon.sh"
+    exit 2
+else
+    echo ""
+    echo "⚠ WARNING: Port is occupied by a DIFFERENT process!"
+    echo "DO NOT kill this process - it may be important!"
+    echo ""
+    echo "Options:"
+    echo "  1. Use a different port: ./ssh-multihop daemon --port 8081"
+    echo "  2. Find available port: ./docs/scripts/find-available-port.sh"
+    echo "  3. Stop the other process manually if you know what it is"
+    exit 3
+fi
+```
+
+**Step 4: Update README.md to reference helper scripts**
+
+File: `docs/scripts/README.md`
+
+Add to "Running Tests" section:
+```markdown
+## Running Tests
+
+### Pre-flight Checks
+
+```bash
+# Check if default port is available
+cd docs/scripts
+./check-port.sh 8080
+
+# If port is occupied, find an available one
+./find-available-port.sh 8080
+
+# If ssh-multihop daemon is running, stop it safely
+./stop-daemon.sh
+```
+
+### Start Daemon
+
+```bash
+# Using default port 8080
+./ssh-multihop daemon --port 8080
+
+# Or use an available port found by helper
+AVAILABLE_PORT=$(./docs/scripts/find-available-port.sh)
+./ssh-multihop daemon --port $AVAILABLE_PORT
+```
+
+## Helper Scripts
+
+- **`check-port.sh`** - Check what's using a port (safe inspection)
+- **`stop-daemon.sh`** - Safely stop ssh-multihop daemon with confirmation
+- **`find-available-port.sh`** - Find an available port automatically
+```
+
+**Step 5: Make helper scripts executable**
+
+```bash
+chmod +x docs/scripts/check-port.sh
+chmod +x docs/scripts/stop-daemon.sh
+chmod +x docs/scripts/find-available-port.sh
+```
+
+**Step 6: Test helper scripts**
+
+```bash
+# Test 1: Check current port
+cd docs/scripts
+./check-port.sh 8080
+
+# Test 2: Find available port
+./find-available-port.sh 8080
+
+# Test 3: Start daemon on available port
+AVAILABLE_PORT=$(./find-available-port.sh)
+../../ssh-multihop daemon --port $AVAILABLE_PORT &
+DAEMON_PID=$!
+
+# Test 4: Check port again (should show ssh-multihop)
+./check-port.sh $AVAILABLE_PORT
+
+# Test 5: Stop daemon safely
+./stop-daemon.sh
+```
+
+**Step 7: Commit helper scripts**
+
+```bash
+git add docs/scripts/*.sh docs/scripts/README.md
+git commit -m "docs: add safe port management helper scripts
+
+- check-port.sh: Inspect port usage safely (no kill)
+- stop-daemon.sh: Gracefully stop ssh-multihop with confirmation
+- find-available-port.sh: Auto-find available ports
+
+These scripts prevent accidental killing of important processes
+that happen to be using the same port."
 ```
 
 ---
