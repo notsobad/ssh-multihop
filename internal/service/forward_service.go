@@ -28,16 +28,16 @@ type ForwardService struct {
 	forwards map[string]ForwardWrapper
 	mu       sync.RWMutex
 
-	// 轮询同步控制
+	// Sync loop control
 	syncCancel   context.CancelFunc
-	syncDone     chan struct{} // syncLoop 完成信号
+	syncDone     chan struct{} // syncLoop completion signal
 	syncInterval time.Duration
 
 	// Rebuild backoff control (exponential backoff with max 120s)
-	consecutiveFailures map[string]int       // forwardID -> 连续失败次数
-	lastRebuildTime     map[string]time.Time // forwardID -> 上次rebuild时间
-	baseBackoff         time.Duration        // 基础回避时间（1秒）
-	maxBackoff          time.Duration        // 最大回避时间（120秒）
+	consecutiveFailures map[string]int       // forwardID -> consecutive failure count
+	lastRebuildTime     map[string]time.Time // forwardID -> last rebuild time
+	baseBackoff         time.Duration        // base backoff (1 second)
+	maxBackoff          time.Duration        // max backoff (120 seconds)
 }
 
 // ForwardWrapper wraps different forward implementations
@@ -61,11 +61,11 @@ func New(database *db.Database) *ForwardService {
 		ctx:                 ctx,
 		cancel:              cancel,
 		forwards:            make(map[string]ForwardWrapper),
-		syncInterval:        10 * time.Second, // 默认10秒轮询
+		syncInterval:        10 * time.Second, // default 10s sync interval
 		consecutiveFailures: make(map[string]int),
 		lastRebuildTime:     make(map[string]time.Time),
-		baseBackoff:         1 * time.Second,   // 基础回避1秒
-		maxBackoff:          120 * time.Second, // 最大回避120秒
+		baseBackoff:         1 * time.Second,   // base backoff 1s
+		maxBackoff:          120 * time.Second, // max backoff 120s
 	}
 }
 
@@ -78,11 +78,11 @@ func NewWithContext(ctx context.Context, database *db.Database) *ForwardService 
 		ctx:                 childCtx,
 		cancel:              cancel,
 		forwards:            make(map[string]ForwardWrapper),
-		syncInterval:        10 * time.Second, // 默认10秒轮询
+		syncInterval:        10 * time.Second, // default 10s sync interval
 		consecutiveFailures: make(map[string]int),
 		lastRebuildTime:     make(map[string]time.Time),
-		baseBackoff:         1 * time.Second,   // 基础回避1秒
-		maxBackoff:          120 * time.Second, // 最大回避120秒
+		baseBackoff:         1 * time.Second,   // base backoff 1s
+		maxBackoff:          120 * time.Second, // max backoff 120s
 	}
 }
 
@@ -114,7 +114,7 @@ func (s *ForwardService) Start() error {
 		}
 	}
 
-	// 启动轮询goroutine
+	// Start sync loop goroutine
 	syncCtx, syncCancel := context.WithCancel(s.ctx)
 	s.syncCancel = syncCancel
 	s.syncDone = make(chan struct{})
@@ -131,7 +131,7 @@ func (s *ForwardService) Start() error {
 func (s *ForwardService) Stop() error {
 	zap.L().Info("Stopping ForwardService")
 
-	// 停止轮询
+	// Stop sync loop
 	if s.syncCancel != nil {
 		zap.L().Info("Stopping sync loop")
 		s.syncCancel()
@@ -167,7 +167,7 @@ func (s *ForwardService) Stop() error {
 func (s *ForwardService) StopWithContext(ctx context.Context) error {
 	zap.L().Info("Stopping ForwardService with timeout")
 
-	// 停止轮询
+	// Stop sync loop
 	if s.syncCancel != nil {
 		zap.L().Info("Stopping sync loop")
 		s.syncCancel()
@@ -244,7 +244,7 @@ func (s *ForwardService) StopWithContext(ctx context.Context) error {
 	return nil
 }
 
-// syncLoop 轮询同步循环
+// syncLoop runs the periodic sync loop
 func (s *ForwardService) syncLoop(ctx context.Context) {
 	ticker := time.NewTicker(s.syncInterval)
 	defer ticker.Stop()
@@ -263,24 +263,24 @@ func (s *ForwardService) syncLoop(ctx context.Context) {
 	}
 }
 
-// sync 同步数据库和内存状态
+// sync synchronizes database and in-memory state
 func (s *ForwardService) sync() {
 	startTime := time.Now()
 
-	// 获取数据库中的所有forwards
+	// Get all forwards from database
 	dbForwards, err := s.db.ListForwards()
 	if err != nil {
 		zap.L().Error("Sync: Failed to list forwards from database", zap.Error(err))
 		return
 	}
 
-	// 构建数据库ID集合
+	// Build database ID set
 	dbIDs := make(map[string]bool)
 	for _, fwd := range dbForwards {
 		dbIDs[fwd.ID] = true
 	}
 
-	// 查找需要启动的（数据库有，内存没有）
+	// Find forwards to start (in DB, not in memory)
 	for _, fwd := range dbForwards {
 		s.mu.RLock()
 		_, exists := s.forwards[fwd.ID]
@@ -291,7 +291,7 @@ func (s *ForwardService) sync() {
 				zap.String("id", fwd.ID),
 				zap.String("type", string(fwd.Type)))
 
-			// 在goroutine中启动（不阻塞sync循环）
+			// Start in goroutine (don't block sync loop)
 			go func(f db.Forward) {
 				if err := s.startForward(&f); err != nil {
 					zap.L().Error("Failed to start forward",
@@ -303,7 +303,7 @@ func (s *ForwardService) sync() {
 		}
 	}
 
-	// 查找需要停止的（内存有，数据库没有）
+	// Find forwards to stop (in memory, not in DB)
 	s.mu.Lock()
 	for id, wrapper := range s.forwards {
 		if !dbIDs[id] {
@@ -312,7 +312,7 @@ func (s *ForwardService) sync() {
 
 			delete(s.forwards, id)
 
-			// 异步停止（不阻塞sync循环）
+			// Stop asynchronously (don't block sync loop)
 			go func(w ForwardWrapper, forwardID string) {
 				s.stopWrapper(w)
 				zap.L().Info("Forward stopped and cleaned up",
@@ -322,8 +322,8 @@ func (s *ForwardService) sync() {
 	}
 	s.mu.Unlock()
 
-	// 查找需要重建的（状态为StatusError）
-	// NOTE: 收集需要重建的forwards，释放锁后再调用shouldRebuild()避免死锁
+	// Find forwards to rebuild (status is StatusError)
+	// NOTE: Collect forwards to rebuild, release lock before calling shouldRebuild() to avoid deadlock
 	var errorForwards []string
 	var errorForwardWrappers []ForwardWrapper
 
@@ -346,14 +346,14 @@ func (s *ForwardService) sync() {
 		}
 
 		if status == forwarding.StatusError {
-			// 收集需要重建的forward，稍后处理
+			// Collect forwards to rebuild, process later
 			errorForwards = append(errorForwards, id)
 			errorForwardWrappers = append(errorForwardWrappers, wrapper)
 		}
 	}
 	s.mu.RUnlock()
 
-	// 现在可以安全调用shouldRebuild()，因为没有持有锁
+	// Now safe to call shouldRebuild() (no lock held)
 	for i := range errorForwards {
 		id := errorForwards[i]
 		wrapper := errorForwardWrappers[i]
@@ -376,7 +376,7 @@ func (s *ForwardService) sync() {
 			zap.String("id", id),
 			zap.Int("consecutive_failures", s.consecutiveFailures[id]))
 
-		// 同步重建
+		// Rebuild synchronously
 		s.rebuildErrorForward(id, wrapper)
 	}
 
@@ -386,7 +386,7 @@ func (s *ForwardService) sync() {
 		zap.Int("active_forwards", len(s.forwards)))
 }
 
-// CreateForward creates a new forward (只操作数据库，由sync循环负责启动)
+// CreateForward creates a new forward (DB only, sync loop will start it)
 func (s *ForwardService) CreateForward(fwd *db.Forward) error {
 	// Validate addresses
 	_, _, err := util.ParseAddress(fwd.ListenAddr)
@@ -437,11 +437,11 @@ func (s *ForwardService) CreateForward(fwd *db.Forward) error {
 		zap.String("service_host", fwd.ServiceHost),
 		zap.String("service_addr", fwd.ServiceAddr))
 
-	// sync循环会在5秒内检测到新记录并启动
+	// Sync loop will detect and start within 5 seconds
 	return nil
 }
 
-// DeleteForward deletes a forward (只操作数据库，由sync循环负责停止)
+// DeleteForward deletes a forward (DB only, sync loop will stop it)
 func (s *ForwardService) DeleteForward(id string) error {
 	// Delete from database (快速操作，~5ms)
 	if err := s.db.DeleteForward(id); err != nil {
@@ -458,7 +458,7 @@ func (s *ForwardService) DeleteForward(id string) error {
 
 	zap.L().Info("Forward deleted from database", zap.String("id", id))
 
-	// sync循环会在5秒内检测到记录已删除并停止
+	// Sync loop will detect and stop within 5 seconds
 	return nil
 }
 
@@ -828,8 +828,8 @@ func (s *ForwardService) rebuildErrorForward(forwardID string, wrapper ForwardWr
 
 	// Step 4: Start new forward with fast retry for rebuild scenario
 	// Rebuild scenario requires faster retry than initial startup
-	maxRetries := 10              // 最多重试10次
-	retryDelay := 3 * time.Second // 每次重试间隔3秒
+	maxRetries := 10              // max 10 retries
+	retryDelay := 3 * time.Second // 3s delay between retries
 
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		if attempt > 0 {
