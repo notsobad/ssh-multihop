@@ -9,7 +9,7 @@ help:
 	@echo "  test-api          - Run API integration tests"
 	@echo "  lint               - Run golangci-lint"
 	@echo "  fmt                - Format code"
-	@echo"  vet                - Run go vet"
+	@echo "  vet                - Run go vet"
 	@echo "  check              - Run all checks (fmt, vet, lint, test)"
 	@echo "  clean              - Remove build artifacts"
 
@@ -58,7 +58,7 @@ check: fmt vet lint test
 clean:
 	rm -f ssh-multihop
 	rm -f /tmp/ssh-multihop-fwd.db
-	rm -f /tmp/*.log
+	rm -f /tmp/ssh-multihop*.log 2>/dev/null || true
 	go clean
 
 # Install dependencies
