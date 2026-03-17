@@ -9,8 +9,15 @@
 **Tech Stack:**
 - Go 1.25
 - golang.org/x/crypto/ssh (SSH 协议和 Channel 复用)
+- golang.org/x/sync/singleflight (避免缓存击穿)
 - github.com/stretchr/testify (单元测试)
 - existing: GORM + SQLite (数据库层)
+
+**Review 集成:** 本计划已整合以下review建议（详见 `docs/plans/2026-03-17-multiplexing-review-analysis.md`）：
+- ✅ **Review A**: 使用 singleflight 避免缓存击穿（Task 2.2）
+- ✅ **Review B**: 添加 TCP_NODELAY 选项（扩展 SetTCPKeepalive）
+- ⚠️ **Review C**: 非交互式认证不在 ConnectionManager 层处理
+- ✅ **Review D**: API 统计增强（Task 6.2）
 
 ---
 
@@ -326,70 +333,105 @@ git commit -m "feat(connection): add ConnectionManager structure and test skelet
 - 连接创建失败返回错误
 - 并发 Acquire 安全
 
-**Step 1: 实现 Acquire 方法**
+**Step 1: 实现 Acquire 方法（使用 Singleflight）**
 
 ```go
-// 伪码
-func (cm *ConnectionManager) Acquire(ctx context.Context, sig ConnectionSignature) (*PooledConnection, error) {
+// 伪码 - 集成 review 建议：使用 singleflight 避免缓存击穿
+import "golang.org/x/sync/singleflight"
+
+type ConnectionManager struct {
+    pools map[string]*PooledConnection
+    mu    sync.RWMutex
+
+    // singleflight 组（避免并发创建相同连接）
+    dialGroup singleflight.Group
+
+    config        PoolConfig
+    healthChecker *HealthChecker
+}
+
+func (cm *ConnectionManager) Acquire(ctx context.Context, sig ConnectionSignature, forwardID string) (*PooledConnection, error) {
     hash := sig.Hash()
 
-    // 第一次检查：是否已存在
+    // 快速路径：读锁检查已存在的连接
     cm.mu.RLock()
     if conn, exists := cm.pools[hash]; exists {
         cm.mu.RUnlock()
-
         if err := conn.Acquire(); err != nil {
             return nil, err
         }
-
         return conn, nil
     }
     cm.mu.RUnlock()
 
-    // 需要创建新连接，获取写锁
-    cm.mu.Lock()
-    defer cm.mu.Unlock()
+    // 使用 singleflight 执行 dialSSH（避免缓存击穿）
+    result, err, shared := cm.dialGroup.Do(hash, func() (interface{}, error) {
+        // 获取写锁（时间很短）
+        cm.mu.Lock()
+        defer cm.mu.Unlock()
 
-    // Double-check：可能已被其他 goroutine 创建
-    if conn, exists := cm.pools[hash]; exists {
-        if err := conn.Acquire(); err != nil {
-            return nil, err
+        // Double-check：可能已被其他 goroutine 创建
+        if conn, exists := cm.pools[hash]; exists {
+            return conn, nil
         }
+
+        // 慢操作：dialSSH（不持有 cm.mu，允许其他签名并发）
+        sshClient, dialErr := cm.dialSSH(ctx, sig)
+        if dialErr != nil {
+            // 失败时忘记结果，允许重试
+            cm.dialGroup.Forget(hash)
+            return nil, fmt.Errorf("failed to dial SSH: %w", dialErr)
+        }
+
+        // 创建 PooledConnection（持有 cm.mu）
+        connCtx, connCancel := context.WithCancel(context.Background())
+        conn := &PooledConnection{
+            Client:     sshClient,
+            Signature:  sig,
+            CreatedAt:  time.Now(),
+            LastUsedAt: time.Now(),
+            Status:     StatusActive,
+            RefCount:   1,
+            Context:    connCtx,
+            CancelFunc: connCancel,
+        }
+
+        // 加入连接池
+        cm.pools[hash] = conn
+
+        // 启动健康检查
+        cm.healthChecker.Monitor(conn)
+
         return conn, nil
-    }
+    })
 
-    // 创建新的 SSH 连接
-    sshClient, err := cm.dialSSH(ctx, sig)
     if err != nil {
-        return nil, fmt.Errorf("failed to dial SSH: %w", err)
+        return nil, err
     }
 
-    // 创建 PooledConnection
-    connCtx, connCancel := context.WithCancel(context.Background())
-    conn := &PooledConnection{
-        Client:     sshClient,
-        Signature:  sig,
-        CreatedAt:  time.Now(),
-        LastUsedAt: time.Now(),
-        Status:     StatusActive,
-        RefCount:   1,
-        Context:    connCtx,
-        CancelFunc: connCancel,
+    conn := result.(*PooledConnection)
+
+    // 如果结果被共享，需要增加引用计数
+    if shared {
+        conn.Acquire()
     }
 
-    // 加入连接池
-    cm.pools[hash] = conn
-
-    // 启动健康检查
-    cm.healthChecker.Monitor(conn)
+    // 注册 forward 到健康检查器
+    cm.healthChecker.RegisterForward(conn, forwardID)
 
     return conn, nil
 }
 
 // dialSSH 建立实际 SSH 连接
+// review 建议：设置 TCP_NODELAY 和 KeepAlive 选项
 func (cm *ConnectionManager) dialSSH(ctx context.Context, sig ConnectionSignature) (*ssh.Client, error) {
-    // 使用现有的 SSH 连接建立逻辑
-    // 可能需要从 connection.Establisher 复用代码
+    // 复用现有的 connection.Establisher 逻辑
+    // 或使用 net.Dialer.Control 设置 socket 选项
+
+    // 示例：使用现有的 Establisher
+    hops := buildHopsFromSignature(sig)
+    client, _, err := cm.establisher.Establish(hops...)
+    return client, err
 }
 ```
 
