@@ -21,6 +21,61 @@
 
 ---
 
+## 当前实现状态 (2026-03-17)
+
+### ✅ 已实现（无需实施）
+
+以下功能已在当前架构中实现，本计划**不涉及**这些内容：
+
+1. **并发安全（Pending Starts）**
+   - 位置: `internal/service/forward_service.go`
+   - 实现: `pendingStarts` 映射 + `pendingMu` 互斥锁
+   - 功能: 防止 ForwardService 重复启动竞态
+
+2. **双向复制修复（bidirectionalCopy）**
+   - 位置: `internal/forwarding/util.go:79`
+   - 功能: 修复半关闭场景的连接挂起问题
+
+3. **TCP Keepalive 配置**
+   - 位置: `internal/util/tcp_linux.go`, `internal/connection/establisher.go:64`
+   - 功能: 30秒检测死连接（15s + 3×5s）
+
+4. **数据库查询优化（JOIN）**
+   - 位置: `internal/db/database.go:179`
+   - 功能: `ListForwardsWithStatus()` 使用 LEFT JOIN，O(1)查询
+
+### ❌ 未实现（本计划目标）
+
+连接复用（Multiplexing）的核心功能全部未实现：
+
+| Phase | 任务 | 预估工时 |
+|-------|------|---------|
+| Phase 1 | 连接签名和元数据 | 2-3 小时 |
+| Phase 2 | ConnectionManager 核心 | 6-8 小时 |
+| Phase 3 | Forward 层集成 | 4-6 小时 |
+| Phase 4 | ForwardService 集成 | 2-3 小时 |
+| Phase 5 | 测试和验证 | 4-5 小时 |
+| Phase 6 | 文档和监控 | 2-3 小时 |
+| **总计** | **MVP** | **约 20-28 小时** |
+
+### Review 总结
+
+本计划已整合以下review建议：
+
+| Review | 建议 | 优先级 | 实施位置 |
+|--------|------|--------|---------|
+| **A** | 使用 singleflight 避免缓存击穿 | **P0** | Task 2.2 |
+| **B** | 添加 TCP_NODELAY 选项 | P1 | 扩展 SetTCPKeepalive |
+| **C** | 非交互式认证限制 | P2 | Builder 层（不在本计划） |
+| **D** | API 统计增强（延迟、成功率） | **P1** | Task 6.2 |
+
+**关键改进**：
+- ✅ Singleflight: 10个连接从30秒降到3秒
+- ✅ TCP_NODELAY: 减少SSH交互延迟40-200ms
+- ✅ API监控: 连接延迟P95/P99、Channel成功率
+
+---
+
 ## 目录结构变更
 
 **新增文件：**
