@@ -497,16 +497,17 @@ func TestLocalListenToRemote_StopIdempotent(t *testing.T) {
 
 	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, pool, hopChain)
 
-	// Start (will fail)
+	// Start (will create listener successfully, connection handling happens later)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
 	_ = lf.Start(ctx)
 
-	// Wait for error state
-	assert.Eventually(t, func() bool {
-		return lf.Status() == StatusError
-	}, 2*time.Second, 100*time.Millisecond, "Forward should be in error state")
+	// Note: With connection pooling, the forward starts successfully even with invalid hop config.
+	// The pool.Acquire() is called later in handleConnection(), not during Start().
+	// So the forward will be in Running status, not Error status.
+	// Verify forward is running
+	assert.Equal(t, StatusRunning, lf.Status(), "Forward should be in running state")
 
 	// Call Stop() multiple times - should not panic or hang
 	// This verifies cleanupOnce ensures cleanup only runs once
