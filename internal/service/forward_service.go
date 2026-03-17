@@ -609,6 +609,24 @@ func (s *ForwardService) ListStatuses() ([]db.ForwardStatus, error) {
 	return s.db.ListStatuses()
 }
 
+// GetPoolStats returns current connection pool statistics
+func (s *ForwardService) GetPoolStats() (map[string]interface{}, error) {
+	if s.pool == nil {
+		return map[string]interface{}{
+			"error": "connection pool not initialized",
+		}, nil
+	}
+
+	stats := s.pool.Stats()
+
+	return map[string]interface{}{
+		"total_connections":   stats.TotalConnections,
+		"active_connections":  stats.ActiveConnections,
+		"idle_connections":    stats.IdleConnections,
+		"closed_connections":  stats.ClosedConnections,
+	}, nil
+}
+
 // SetPassphraseSocket sets the passphrase socket for retrieving SSH key passphrases
 func (s *ForwardService) SetPassphraseSocket(ps interface{}) {
 	s.mu.Lock()

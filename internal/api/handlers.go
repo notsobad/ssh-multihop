@@ -380,6 +380,22 @@ func (h *Handlers) GetStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, status)
 }
 
+// GetPoolStats handles GET /pool/stats
+func (h *Handlers) GetPoolStats(c *gin.Context) {
+	stats, err := h.service.GetPoolStats()
+	if err != nil {
+		zap.L().Error("Failed to get pool stats", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error:   "Failed to get pool stats",
+			Details: err.Error(),
+			Code:    "GET_POOL_STATS_FAILED",
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, stats)
+}
+
 // HealthCheck handles GET /health
 func (h *Handlers) HealthCheck(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{

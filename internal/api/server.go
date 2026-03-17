@@ -50,6 +50,9 @@ func NewServer(cfg Config, svc *service.ForwardService, database *db.Database) *
 		// Status
 		v1.GET("/status", handlers.ListStatuses)
 		v1.GET("/status/:id", handlers.GetStatus)
+
+		// Pool
+		v1.GET("/pool/stats", handlers.GetPoolStats)
 	}
 
 	// Health check
