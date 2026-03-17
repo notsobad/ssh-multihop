@@ -167,7 +167,6 @@ func runDaemon(c *cli.Context) error {
 		// Continue anyway - might be able to use external agent or keys
 	}
 
-
 	// Start passphrase socket if configured
 	var passphraseSocket *connection.PassphraseSocket
 	if passphraseSocketPath != "" {

@@ -169,8 +169,8 @@ func (h *Handlers) CreateForward(c *gin.Context) {
 				zap.String("id", forward.ID),
 				zap.Error(err))
 			c.JSON(http.StatusAccepted, gin.H{
-				"id":           forward.ID,
-				"status":       "pending",
+				"id":            forward.ID,
+				"status":        "pending",
 				"error_message": "Timeout waiting for forward to become active",
 			})
 			return

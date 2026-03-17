@@ -48,10 +48,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error connecting to socket: %v\n", err)
 		os.Exit(1)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	// Send passphrase (fingerprint will be provided by server based on key)
-	fmt.Fprintf(conn, "%s\n", passphrase)
+	_, _ = fmt.Fprintf(conn, "%s\n", passphrase)
 
 	// Read response
 	response, err := bufio.NewReader(conn).ReadString('\n')

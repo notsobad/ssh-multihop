@@ -33,7 +33,7 @@ func NewPassphraseSocket(socketPath string) *PassphraseSocket {
 // Start starts the passphrase socket server
 func (ps *PassphraseSocket) Start() error {
 	// Remove existing socket if present
-	os.RemoveAll(ps.socketPath)
+	_ = os.RemoveAll(ps.socketPath)
 
 	listener, err := net.Listen("unix", ps.socketPath)
 	if err != nil {
@@ -42,7 +42,7 @@ func (ps *PassphraseSocket) Start() error {
 
 	// Set restrictive permissions (0600 - owner read/write only)
 	if err := os.Chmod(ps.socketPath, 0600); err != nil {
-		listener.Close()
+		_ = listener.Close()
 		return fmt.Errorf("failed to set socket permissions: %w", err)
 	}
 
@@ -80,10 +80,10 @@ func (ps *PassphraseSocket) serve() {
 
 // handleConnection handles a single passphrase connection
 func (ps *PassphraseSocket) handleConnection(conn net.Conn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	// Set read timeout (30 seconds)
-	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 
 	// Read line: "<fingerprint> <passphrase>"
 	scanner := bufio.NewScanner(conn)
@@ -97,7 +97,7 @@ func (ps *PassphraseSocket) handleConnection(conn net.Conn) {
 	// Parse fingerprint and passphrase
 	parts := strings.SplitN(line, " ", 2)
 	if len(parts) != 2 {
-		fmt.Fprintln(conn, "ERROR invalid format")
+		_, _ = fmt.Fprintln(conn, "ERROR invalid format")
 		zap.L().Debug("Invalid passphrase format",
 			zap.String("line", line))
 		return
@@ -106,7 +106,7 @@ func (ps *PassphraseSocket) handleConnection(conn net.Conn) {
 	fingerprint, passphrase := parts[0], parts[1]
 
 	if fingerprint == "" || passphrase == "" {
-		fmt.Fprintln(conn, "ERROR empty fingerprint or passphrase")
+		_, _ = fmt.Fprintln(conn, "ERROR empty fingerprint or passphrase")
 		return
 	}
 
@@ -120,7 +120,7 @@ func (ps *PassphraseSocket) handleConnection(conn net.Conn) {
 		zap.String("fingerprint", fingerprint),
 		zap.String("remote_addr", conn.RemoteAddr().String()))
 
-	fmt.Fprintln(conn, "OK")
+	_, _ = fmt.Fprintln(conn, "OK")
 }
 
 // GetPassphrase retrieves a passphrase for a key fingerprint
@@ -135,9 +135,9 @@ func (ps *PassphraseSocket) GetPassphrase(fingerprint string) (string, bool) {
 func (ps *PassphraseSocket) Stop() {
 	close(ps.quit)
 	if ps.listener != nil {
-		ps.listener.Close()
+		_ = ps.listener.Close()
 	}
-	os.RemoveAll(ps.socketPath)
+	_ = os.RemoveAll(ps.socketPath)
 	zap.L().Info("Passphrase socket stopped",
 		zap.String("socket", ps.socketPath))
 }

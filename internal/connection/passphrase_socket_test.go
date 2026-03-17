@@ -36,14 +36,14 @@ func TestPassphraseSocket_Basic(t *testing.T) {
 	testPassphrase := "mysecret"
 
 	// Send: <fingerprint> <passphrase>
-	fmt.Fprintf(conn, "%s %s\n", testFingerprint, testPassphrase)
+	_, _ = fmt.Fprintf(conn, "%s %s\n", testFingerprint, testPassphrase)
 
 	// Read response
 	response, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
 		t.Fatalf("Failed to read response: %v", err)
 	}
-	conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	response = strings.TrimSpace(response)
 	if response != "OK" {
@@ -91,13 +91,13 @@ func TestPassphraseSocket_Multiple(t *testing.T) {
 			t.Fatalf("Failed to connect to socket: %v", err)
 		}
 
-		fmt.Fprintf(conn, "%s %s\n", tc.fingerprint, tc.passphrase)
+		_, _ = fmt.Fprintf(conn, "%s %s\n", tc.fingerprint, tc.passphrase)
 
 		response, err := bufio.NewReader(conn).ReadString('\n')
 		if err != nil {
 			t.Fatalf("Failed to read response: %v", err)
 		}
-		conn.Close()
+		_ = conn.Close()
 
 		response = strings.TrimSpace(response)
 		if response != "OK" {
@@ -139,13 +139,13 @@ func TestPassphraseSocket_InvalidFormat(t *testing.T) {
 		t.Fatalf("Failed to connect to socket: %v", err)
 	}
 
-	fmt.Fprintf(conn, "SHA256:abc123\n")
+	_, _ = fmt.Fprintf(conn, "SHA256:abc123\n")
 
 	response, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
 		t.Fatalf("Failed to read response: %v", err)
 	}
-	conn.Close()
+	_ = conn.Close()
 
 	response = strings.TrimSpace(response)
 	if !strings.HasPrefix(response, "ERROR") {
