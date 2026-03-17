@@ -413,15 +413,17 @@ func (inf *RemoteListenToRemote) acceptLoop(ctx context.Context) {
 			default:
 			}
 
+			// Check if this is a normal shutdown (listener closed)
+			if err.Error() == "use of closed network connection" {
+				// Normal shutdown - not an error, don't set exitedWithError
+				return
+			}
+
 			// Real error - mark as error exit
 			exitedWithError = true
-
-			// Log error (ignore "use of closed network connection" during cleanup)
-			if err.Error() != "use of closed network connection" {
-				zap.L().Error("Accept error",
-					zap.String("forward", inf.String()),
-					zap.Error(err))
-			}
+			zap.L().Error("Accept error",
+				zap.String("forward", inf.String()),
+				zap.Error(err))
 			return
 		}
 
