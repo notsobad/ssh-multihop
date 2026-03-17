@@ -152,8 +152,22 @@ func runDaemon(c *cli.Context) error {
 		zap.String("api_addr", net.JoinHostPort(host, strconv.Itoa(port))),
 		zap.String("passphrase_socket", passphraseSocketPath))
 
+	// Debug: Log SSH_AUTH_SOCK environment variable
+	sshAuthSock := os.Getenv("SSH_AUTH_SOCK")
+	zap.L().Debug("SSH_AUTH_SOCK environment variable",
+		zap.String("SSH_AUTH_SOCK", sshAuthSock),
+		zap.Int("uid", os.Getuid()),
+		zap.Int("euid", os.Geteuid()),
+		zap.Int("gid", os.Getgid()),
+		zap.Int("egid", os.Getegid()))
+
 	// Check for existing SSH agent before initializing built-in agent
 	externalSocket, keyCount, err := agent.CheckExternalAgent()
+
+	zap.L().Debug("External SSH agent check result",
+		zap.String("socket", externalSocket),
+		zap.Int("keys", keyCount),
+		zap.Error(err))
 
 	if err == nil && externalSocket != "" && keyCount > 0 {
 		// Found a working external agent (e.g., GNOME Keyring, ssh-agent)

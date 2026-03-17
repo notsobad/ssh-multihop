@@ -199,6 +199,10 @@ func (hc *HealthChecker) checkConnection(conn *PooledConnection) error {
 
 // handleFailure handles a connection failure by cancelling the context
 // and notifying all affected forwards.
+//
+// Note: This does NOT remove the connection from the pool.
+// The connection will be removed lazily when ConnectionManager.Acquire()
+// validates the connection and finds it dead.
 func (hc *HealthChecker) handleFailure(conn *PooledConnection, err error) {
 	hash := conn.Signature.Hash()
 

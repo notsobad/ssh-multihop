@@ -11,6 +11,7 @@ import (
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 	"go.uber.org/zap"
+	"golang.org/x/crypto/ssh"
 )
 
 // LocalListenToRemote implements SSH -L: listen on local, forward to remote
@@ -439,7 +440,12 @@ func (lf *LocalListenToRemote) cleanupMonitor(ctx context.Context) {
 	})
 }
 
-// HealthCheck checks if the forward is healthy
+// HealthCheck checks if the forward is healthy by observing the SSH client state.
+// It does not actively send keepalives (ConnectionPool already does that),
+// but rather observes whether the connection is still alive.
+//
+// For LocalListenToRemote, which uses MultiplexedForward (ephemeral connections),
+// we temporarily acquire a connection from the pool to observe its state.
 func (lf *LocalListenToRemote) HealthCheck() error {
 	if lf.Status() != StatusRunning {
 		return fmt.Errorf("forward not running (status: %s)", lf.Status())
@@ -450,11 +456,49 @@ func (lf *LocalListenToRemote) HealthCheck() error {
 		return fmt.Errorf("listener is nil")
 	}
 
-	// Note: Connection health is checked by the connection pool's health checker
-	// If the pooled connection becomes unhealthy, the health checker will cancel
-	// the context and notify all forwards using that connection
+	// Temporarily acquire a connection from the pool to observe its state
+	// This ensures we can detect connection failures even when idle
+	sig := lf.buildSignature()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	pooledConn, err := lf.pool.Acquire(ctx, sig, lf.forwardID)
+	if err != nil {
+		return fmt.Errorf("failed to acquire connection for health check: %w", err)
+	}
+	defer func() {
+		_ = lf.pool.Release(pooledConn, lf.forwardID)
+	}()
+
+	// Observe the connection state
+	if err := lf.observeConnectionState(pooledConn.Client); err != nil {
+		return fmt.Errorf("connection observation failed: %w", err)
+	}
 
 	return nil
+}
+
+// observeConnectionState observes the SSH client's connection state.
+// It sends a lightweight keepalive request to detect if the connection is still alive.
+func (lf *LocalListenToRemote) observeConnectionState(client *ssh.Client) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("connection not alive: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("connection observation timeout")
+	}
 }
 
 // startHealthMonitoring starts the health monitoring goroutine

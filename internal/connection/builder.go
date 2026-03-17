@@ -242,44 +242,73 @@ func (b *SSHClientConfigBuilder) trySSHAgent() (ssh.AuthMethod, error) {
 		}), nil
 	}
 
-	// Check if external SSH agent is available
-	externalAvailable := agent.Available()
+	// Debug: Log SSH_AUTH_SOCK at trySSHAgent() call time
+	sshAuthSock := os.Getenv("SSH_AUTH_SOCK")
+	zap.L().Debug("trySSHAgent: Checking SSH_AUTH_SOCK",
+		zap.String("SSH_AUTH_SOCK", sshAuthSock),
+		zap.Bool("is_empty", sshAuthSock == ""))
 
-	if !externalAvailable {
-		// Try to initialize built-in agent
-		zap.L().Debug("External SSH agent not available, trying built-in agent")
-		builtInAgent, err := agentpkg.GetBuiltInAgent()
-		if err != nil {
-			return nil, fmt.Errorf("ssh-agent not available and built-in agent failed: %w", err)
-		}
+	// Try external SSH agent via SSH_AUTH_SOCK first (higher priority)
+	// This ensures user's configured SSH agent (GNOME Keyring, etc.) is preferred
+	if sshAuthSock != "" {
+		zap.L().Info("Using external SSH agent via socket",
+			zap.String("socket", sshAuthSock))
 
-		if !builtInAgent.IsAvailable() {
-			return nil, errors.New("no keys available in SSH agent")
-		}
+		return ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+			sshAgent, _, err := agent.New()
+			if err != nil {
+				zap.L().Debug("Failed to connect to external ssh-agent",
+					zap.Error(err))
+				return nil, fmt.Errorf("failed to connect to ssh-agent: %w", err)
+			}
+			// Note: Don't close the connection - the signers manage it internally
+
+			signers, err := sshAgent.Signers()
+			if err != nil {
+				zap.L().Debug("Failed to get signers from external ssh-agent",
+					zap.Error(err))
+				return nil, fmt.Errorf("failed to get signers from ssh-agent: %w", err)
+			}
+
+			if len(signers) == 0 {
+				zap.L().Debug("No signers available in external ssh-agent")
+				return nil, errors.New("no keys available in ssh-agent")
+			}
+
+			zap.L().Debug("Successfully got signers from external ssh-agent",
+				zap.Int("count", len(signers)))
+			return signers, nil
+		}), nil
 	}
 
-	// Use a callback that connects to the agent each time
-	// This ensures the agent connection is fresh when needed
-	authMethod := ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
-		sshAgent, _, err := agent.New()
-		if err != nil {
-			return nil, fmt.Errorf("failed to connect to ssh-agent: %w", err)
-		}
-		// Note: Don't close the connection - the signers manage it internally
+	// Fallback to built-in agent (pure in-memory agent)
+	// Only used if no external SSH agent is available
+	if builtInAgent, err := agentpkg.GetBuiltInAgent(); err == nil && builtInAgent.IsAvailable() {
+		zap.L().Info("Using built-in in-memory SSH agent (fallback, no SSH_AUTH_SOCK)",
+			zap.Int("keys", builtInAgent.GetKeyCount()))
 
-		signers, err := sshAgent.Signers()
-		if err != nil {
-			return nil, fmt.Errorf("failed to get signers from ssh-agent: %w", err)
-		}
+		return ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+			signers, err := builtInAgent.GetSigners()
+			if err != nil {
+				zap.L().Debug("Failed to get signers from built-in agent",
+					zap.Error(err))
+				return nil, fmt.Errorf("failed to get signers from built-in agent: %w", err)
+			}
 
-		if len(signers) == 0 {
-			return nil, errors.New("no keys available in ssh-agent")
-		}
+			if len(signers) == 0 {
+				zap.L().Debug("No signers available in built-in agent")
+				return nil, errors.New("no keys available in built-in agent")
+			}
 
-		return signers, nil
-	})
+			zap.L().Debug("Successfully got signers from built-in agent",
+				zap.Int("count", len(signers)))
+			return signers, nil
+		}), nil
+	}
 
-	return authMethod, nil
+	// No SSH agent available
+	zap.L().Debug("No SSH agent available (no SSH_AUTH_SOCK and no built-in agent)")
+	return nil, nil
 }
 
 // tryPublicKeyFile attempts to use a private key file for authentication.

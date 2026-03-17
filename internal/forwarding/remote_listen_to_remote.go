@@ -11,6 +11,7 @@ import (
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 	"go.uber.org/zap"
+	"golang.org/x/crypto/ssh"
 )
 
 // RemoteListenToRemote implements remote-to-remote bridging without local port
@@ -532,12 +533,12 @@ func (inf *RemoteListenToRemote) Stop() error {
 // HealthCheck checks the health of the forward.
 //
 // Health monitoring is primarily handled by the ConnectionManager's
-// healthChecker, which periodically sends keepalive requests to
-// sourcePooledConn and targetPooledConn. If a connection fails,
-// the healthChecker cancels the forward's context, triggering cleanup.
+// healthChecker observes the state of the SSH connections used by this forward.
+// It does not actively send keepalives (ConnectionPool already does that),
+// but rather observes whether the connections are still alive.
 //
-// This method exists for interface compatibility but performs no
-// active health checking since the pool handles it.
+// If a connection has failed, this method returns an error, which triggers
+// the forward to be marked as failed and rebuilt by ForwardService.
 func (inf *RemoteListenToRemote) HealthCheck() error {
 	if inf.Status() != StatusRunning {
 		return fmt.Errorf("forward not running (status: %s)", inf.Status())
@@ -548,11 +549,53 @@ func (inf *RemoteListenToRemote) HealthCheck() error {
 		return fmt.Errorf("listener is nil")
 	}
 
-	// Note: Connection health is checked by the connection pool's health checker
-	// If either sourcePooledConn or targetPooledConn becomes unhealthy, the health
-	// checker will cancel the context and trigger cleanup via cleanupMonitor.
+	// Observe source connection state
+	if inf.sourcePooledConn != nil && inf.sourcePooledConn.Client != nil {
+		if err := inf.observeConnectionState(inf.sourcePooledConn.Client); err != nil {
+			return fmt.Errorf("source connection failed: %w", err)
+		}
+	}
+
+	// Observe target connection state
+	if inf.targetPooledConn != nil && inf.targetPooledConn.Client != nil {
+		if err := inf.observeConnectionState(inf.targetPooledConn.Client); err != nil {
+			return fmt.Errorf("target connection failed: %w", err)
+		}
+	}
 
 	return nil
+}
+
+// observeConnectionState observes the SSH client's connection state.
+// It sends a lightweight keepalive request to detect if the connection is still alive.
+// This is not an active health check (ConnectionPool does that), but rather
+// an observation of the connection's current state from the Forward's perspective.
+func (inf *RemoteListenToRemote) observeConnectionState(client *ssh.Client) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		// SendRequest with keepalive@openssh.com is a standard way to check connection state
+		// The second parameter (true) means we want a reply
+		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		// If we get any error, the connection is not alive
+		// This includes:
+		// - Connection closed
+		// - Write error (connection broken)
+		// - Timeout waiting for reply
+		if err != nil {
+			return fmt.Errorf("connection not alive: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("connection observation timeout")
+	}
 }
 
 // startHealthMonitoring starts the health monitoring goroutine

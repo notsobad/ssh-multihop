@@ -10,12 +10,11 @@ import (
 )
 
 // GoAgent is a pure Go SSH agent implementation.
-// It manages SSH keys in memory and serves the agent protocol over a Unix socket.
+// It manages SSH keys in memory for SSH authentication.
 type GoAgent struct {
-	userCtx      *UserContext
-	memoryAgent  *MemoryAgent
-	socketServer *SocketServer
-	keyLoader    *KeyLoader
+	userCtx     *UserContext
+	memoryAgent *MemoryAgent
+	keyLoader   *KeyLoader
 }
 
 // NewGoAgent creates a new pure Go SSH agent.
@@ -76,22 +75,9 @@ Keys checked: %d`, len(keyPaths))
 		}
 	}
 
-	zap.L().Info("SSH agent initialized",
+	zap.L().Info("In-memory SSH agent initialized",
 		zap.Int("keys_loaded", loadedCount),
 		zap.String("user", a.userCtx.String()))
-
-	// Start socket server
-	socketPath := a.userCtx.GetAgentSocketPath()
-	a.socketServer = NewSocketServer(a.memoryAgent, socketPath)
-
-	if err := a.socketServer.Start(); err != nil {
-		return fmt.Errorf("failed to start socket server: %w", err)
-	}
-
-	// Set SSH_AUTH_SOCK environment variable
-	if err := os.Setenv("SSH_AUTH_SOCK", socketPath); err != nil {
-		zap.L().Warn("Failed to set SSH_AUTH_SOCK", zap.Error(err))
-	}
 
 	return nil
 }
@@ -122,14 +108,8 @@ func (a *GoAgent) collectKeyPaths() ([]string, error) {
 	return keyPaths, nil
 }
 
-// Stop stops the agent and cleans up resources.
+// Stop stops the agent and clears keys from memory.
 func (a *GoAgent) Stop() error {
-	if a.socketServer != nil {
-		if err := a.socketServer.Stop(); err != nil {
-			return err
-		}
-	}
-
 	// Clear keys from memory
 	if err := a.memoryAgent.RemoveAll(); err != nil {
 		zap.L().Warn("Failed to clear keys from memory", zap.Error(err))
@@ -138,12 +118,10 @@ func (a *GoAgent) Stop() error {
 	return nil
 }
 
-// GetSocketPath returns the agent socket path.
+// GetSocketPath returns a placeholder identifier for the in-memory agent.
+// This is only used for logging/debugging purposes.
 func (a *GoAgent) GetSocketPath() string {
-	if a.socketServer != nil {
-		return a.socketServer.GetSocketPath()
-	}
-	return ""
+	return "in-memory"
 }
 
 // GetKeyCount returns the number of keys loaded in the agent.

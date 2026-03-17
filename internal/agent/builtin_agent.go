@@ -74,10 +74,10 @@ func (a *BuiltInAgent) init() error {
 	a.initialized = true
 
 	userCtx := goAgent.GetUserContext()
-	zap.L().Info("Pure Go SSH agent initialized",
+	zap.L().Info("In-memory SSH agent initialized",
 		zap.String("user", userCtx.String()),
 		zap.Int("keys_loaded", goAgent.GetKeyCount()),
-		zap.String("socket", goAgent.GetSocketPath()),
+		zap.String("type", "in-memory"),
 		zap.Bool("setuid_mode", goAgent.IsSetUID()))
 
 	return nil

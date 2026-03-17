@@ -33,21 +33,22 @@ func SetTCPKeepalive(conn net.Conn) error {
 		}
 
 		// Set keepalive parameters (Linux-specific)
-		// TCP_KEEPIDLE: 15 seconds idle before first probe
-		setErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_KEEPIDLE, 15)
+		// TCP_KEEPIDLE: 5 seconds idle before first probe (reduced from 15s for faster failure detection)
+		setErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_KEEPIDLE, 5)
 		if setErr != nil {
 			return
 		}
 
-		// TCP_KEEPINTVL: 5 seconds between probes
-		setErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_KEEPINTVL, 5)
+		// TCP_KEEPINTVL: 2 seconds between probes (reduced from 5s)
+		setErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_KEEPINTVL, 2)
 		if setErr != nil {
 			return
 		}
 
-		// TCP_KEEPCNT: 3 probes before giving up
-		// Total detection time: 15s + 3 * 5s = 30 seconds
-		setErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_KEEPCNT, 3)
+		// TCP_KEEPCNT: 2 probes before giving up (reduced from 3)
+		// Total detection time: 5s + 2 * 2s = 9 seconds (reduced from 30s)
+		// This allows faster detection of remote host reboots
+		setErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_KEEPCNT, 2)
 	})
 
 	if controlErr != nil {

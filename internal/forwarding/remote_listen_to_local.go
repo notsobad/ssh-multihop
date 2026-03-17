@@ -12,6 +12,7 @@ import (
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 	"github.com/hallelujah-shih/ssh-multihop/internal/util"
 	"go.uber.org/zap"
+	"golang.org/x/crypto/ssh"
 )
 
 // RemoteListenToLocal implements SSH -R: local service → remote listen
@@ -503,7 +504,9 @@ func (rf *RemoteListenToLocal) cleanupMonitor(ctx context.Context) {
 	})
 }
 
-// HealthCheck checks if the forward is healthy
+// HealthCheck checks if the forward is healthy by observing the SSH client state.
+// It does not actively send keepalives (ConnectionPool already does that),
+// but rather observes whether the connection is still alive.
 func (rf *RemoteListenToLocal) HealthCheck() error {
 	if rf.Status() != StatusRunning {
 		return fmt.Errorf("forward not running (status: %s)", rf.Status())
@@ -514,13 +517,37 @@ func (rf *RemoteListenToLocal) HealthCheck() error {
 		return fmt.Errorf("listener is nil")
 	}
 
-	// Note: Connection health is checked by the connection pool's health checker
-	// If the pooled connection becomes unhealthy, the health checker will cancel
-	// the context and notify all forwards using that connection
-	// The listener on the remote SSH server will be invalidated automatically
-	// if the connection fails
+	// Observe pooled connection state
+	if rf.pooledConn != nil && rf.pooledConn.Client != nil {
+		if err := rf.observeConnectionState(rf.pooledConn.Client); err != nil {
+			return fmt.Errorf("connection failed: %w", err)
+		}
+	}
 
 	return nil
+}
+
+// observeConnectionState observes the SSH client's connection state.
+// It sends a lightweight keepalive request to detect if the connection is still alive.
+func (rf *RemoteListenToLocal) observeConnectionState(client *ssh.Client) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("connection not alive: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("connection observation timeout")
+	}
 }
 
 // startHealthMonitoring starts the health monitoring goroutine

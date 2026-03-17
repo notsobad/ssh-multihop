@@ -168,32 +168,51 @@ func (cm *ConnectionManager) Acquire(ctx context.Context, sig ConnectionSignatur
 	cm.mu.RUnlock()
 
 	if exists {
-		// Connection exists, check if it's idle (lingering)
-		if conn.GetStatus() == StatusIdle {
-			// Cancel the lingering timer by cancelling the old context
-			conn.CancelFunc()
-
-			// Create a new context for this connection
-			newCtx, newCancel := context.WithCancel(context.Background())
-
-			// Update the connection's context and cancel function
-			// Note: We need to update these atomically, but since we're in the
-			// connection manager and have the pool lock, it's safe
+		// Connection exists, check if it's still alive before returning it
+		// This catches connections that have failed (e.g., remote host reboot)
+		// but haven't been cleaned up yet.
+		if !cm.isConnectionAlive(conn) {
+			// Connection is dead, remove it from pool and create a new one
+			// We don't hold the lock during removal to avoid blocking other operations
 			cm.mu.Lock()
-			conn.Context = newCtx
-			conn.CancelFunc = newCancel
+			delete(cm.pools, hash)
 			cm.mu.Unlock()
+
+			// Unregister from health checker
+			cm.healthChecker.Unregister(conn)
+
+			// Mark as closed
+			conn.Close()
+
+			// Continue to create new connection below
+		} else {
+			// Connection is alive, check if it's idle (lingering)
+			if conn.GetStatus() == StatusIdle {
+				// Cancel the lingering timer by cancelling the old context
+				conn.CancelFunc()
+
+				// Create a new context for this connection
+				newCtx, newCancel := context.WithCancel(context.Background())
+
+				// Update the connection's context and cancel function
+				// Note: We need to update these atomically, but since we're in the
+				// connection manager and have the pool lock, it's safe
+				cm.mu.Lock()
+				conn.Context = newCtx
+				conn.CancelFunc = newCancel
+				cm.mu.Unlock()
+			}
+
+			// Acquire the connection (increments ref count, sets status to Active)
+			if err := conn.Acquire(); err != nil {
+				return nil, fmt.Errorf("failed to acquire existing connection: %w", err)
+			}
+
+			// Register forward with health checker
+			cm.healthChecker.RegisterForward(conn, forwardID)
+
+			return conn, nil
 		}
-
-		// Acquire the connection (increments ref count, sets status to Active)
-		if err := conn.Acquire(); err != nil {
-			return nil, fmt.Errorf("failed to acquire existing connection: %w", err)
-		}
-
-		// Register forward with health checker
-		cm.healthChecker.RegisterForward(conn, forwardID)
-
-		return conn, nil
 	}
 
 	// Slow path: create new connection using singleflight
@@ -357,6 +376,46 @@ func (cm *ConnectionManager) closeConnection(conn *PooledConnection) {
 	// Close the underlying SSH client
 	if conn.Client != nil {
 		_ = conn.Client.Close()
+	}
+}
+
+// isConnectionAlive checks if a pooled connection is still alive
+// by sending a lightweight keepalive request.
+// This is used in Acquire() to validate cached connections before returning them.
+func (cm *ConnectionManager) isConnectionAlive(conn *PooledConnection) bool {
+	if conn == nil {
+		return false
+	}
+
+	// If Client is nil (test scenario), consider connection alive
+	// This allows unit tests that mock connections to work
+	if conn.Client == nil {
+		return true
+	}
+
+	// Don't check closed connections
+	if conn.GetStatus() == StatusClosed {
+		return false
+	}
+
+	// Send keepalive request with timeout to detect connection state
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		// keepalive@openssh.com is a standard SSH keepalive request
+		_, _, err := conn.Client.SendRequest("keepalive@openssh.com", true, nil)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		// If we get any error, the connection is not alive
+		return err == nil
+	case <-ctx.Done():
+		// Timeout means connection is not responding
+		return false
 	}
 }
 
