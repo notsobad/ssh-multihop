@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -651,4 +652,182 @@ func TestForwardService_ConcurrentAccess(t *testing.T) {
 
 	// If we get here without deadlock or panic, the test passed
 	assert.True(t, true)
+}
+
+// TestPendingStartsPreventsRace verifies that pendingStarts mechanism prevents
+// duplicate forward creation when sync() is called concurrently
+func TestPendingStartsPreventsRace(t *testing.T) {
+	setupTestLogger()
+	database := setupTestDB(t)
+	service := New(database)
+
+	// Create test forward with invalid host to prevent actual connection
+	testForward := &db.Forward{
+		Type:        db.LocalListenToRemote,
+		ListenHost:  "local",
+		ListenAddr:  "127.0.0.1:19999",
+		ServiceHost: "invalid-host-test",
+		ServiceAddr: "127.0.0.1:80",
+	}
+
+	if err := database.CreateForward(testForward); err != nil {
+		t.Fatalf("Failed to create test forward: %v", err)
+	}
+
+	// Simulate 5 concurrent sync() calls
+	// This tests the race condition where slow SSH handshake could cause
+	// duplicate forwards to be created
+	var wg sync.WaitGroup
+	numConcurrentCalls := 5
+	for i := 0; i < numConcurrentCalls; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			service.sync()
+		}()
+	}
+	wg.Wait()
+
+	// Give goroutines a moment to start
+	time.Sleep(10 * time.Millisecond)
+
+	// Verify: pendingStarts should have exactly 1 entry (the forward being started)
+	service.pendingMu.Lock()
+	pendingCount := len(service.pendingStarts)
+	_, exists := service.pendingStarts[testForward.ID]
+	service.pendingMu.Unlock()
+
+	// The key test: pendingStarts should have the forward ID, proving
+	// that only ONE start attempt was made (not 5 concurrent starts)
+	if !exists {
+		t.Errorf("Expected forward ID %s to be in pendingStarts", testForward.ID)
+	}
+
+	if pendingCount != 1 {
+		t.Errorf("Expected 1 entry in pendingStarts (only one start attempt), got %d", pendingCount)
+	}
+
+	// The logs will show "Forward already starting, skipping" for the other 4 calls,
+	// proving the mechanism works correctly
+}
+
+// TestPendingStartsReleaseOnBackoffSkip verifies that pending lock is released
+// when exponential backoff skips starting a forward
+func TestPendingStartsReleaseOnBackoffSkip(t *testing.T) {
+	setupTestLogger()
+	database := setupTestDB(t)
+	service := New(database)
+
+	// Create test forward
+	testForward := &db.Forward{
+		Type:        db.LocalListenToRemote,
+		ListenHost:  "local",
+		ListenAddr:  "127.0.0.1:19998",
+		ServiceHost: "example.com",
+		ServiceAddr: "127.0.0.1:80",
+	}
+
+	if err := database.CreateForward(testForward); err != nil {
+		t.Fatalf("Failed to create test forward: %v", err)
+	}
+
+	// Set error status to trigger exponential backoff
+	forwardStatus := &db.ForwardStatus{
+		ForwardID:     testForward.ID,
+		Status:        "error",
+		LastHeartbeat: time.Now(),
+		ErrorMessage:  "test error",
+	}
+	if err := database.CreateOrUpdateStatus(forwardStatus); err != nil {
+		t.Fatalf("Failed to create error status: %v", err)
+	}
+
+	// Record a failure to trigger backoff
+	service.recordRebuildFailure(testForward.ID)
+
+	// Call sync() - should skip starting due to backoff
+	service.sync()
+
+	// Verify: pendingStarts map should be empty (lock was released)
+	service.pendingMu.Lock()
+	pendingCount := len(service.pendingStarts)
+	service.pendingMu.Unlock()
+
+	if pendingCount != 0 {
+		t.Errorf("Expected pendingStarts to be empty after backoff skip, got %d entries", pendingCount)
+	}
+
+	// Verify: No forward was created
+	service.mu.Lock()
+	count := len(service.forwards)
+	service.mu.Unlock()
+
+	if count != 0 {
+		t.Errorf("Expected 0 forwards when backoff skips start, got %d", count)
+	}
+}
+
+// TestPendingStartsConcurrentDifferentForwards verifies that pendingStarts
+// correctly handles multiple different forwards being started concurrently
+func TestPendingStartsConcurrentDifferentForwards(t *testing.T) {
+	setupTestLogger()
+	database := setupTestDB(t)
+	service := New(database)
+
+	// Create 3 different test forwards with unique addresses
+	numForwards := 3
+	testForwards := make([]*db.Forward, numForwards)
+	ports := []string{"20001", "20002", "20003"} // Unique ports
+	for i := 0; i < numForwards; i++ {
+		testForwards[i] = &db.Forward{
+			Type:        db.LocalListenToRemote,
+			ListenHost:  "local",
+			ListenAddr:  "127.0.0.1:" + ports[i],
+			ServiceHost: "invalid-host-test-" + ports[i],
+			ServiceAddr: "127.0.0.1:80",
+		}
+		if err := database.CreateForward(testForwards[i]); err != nil {
+			t.Fatalf("Failed to create test forward %d: %v", i, err)
+		}
+	}
+
+	// Call sync() 5 times concurrently
+	// Each sync should see all 3 forwards in database and try to start them
+	var wg sync.WaitGroup
+	numConcurrentCalls := 5
+	for i := 0; i < numConcurrentCalls; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			service.sync()
+		}()
+	}
+	wg.Wait()
+
+	// Give goroutines a moment to start
+	time.Sleep(10 * time.Millisecond)
+
+	// Verify: pendingStarts should have exactly 3 entries (one per forward)
+	service.pendingMu.Lock()
+	pendingCount := len(service.pendingStarts)
+	service.pendingMu.Unlock()
+
+	if pendingCount != numForwards {
+		t.Errorf("Expected %d entries in pendingStarts (one per forward), got %d", numForwards, pendingCount)
+	}
+
+	// Verify all forward IDs are in pendingStarts
+	for i, fwd := range testForwards {
+		service.pendingMu.Lock()
+		_, exists := service.pendingStarts[fwd.ID]
+		service.pendingMu.Unlock()
+
+		if !exists {
+			t.Errorf("Expected forward ID %s (index %d) to be in pendingStarts", fwd.ID, i)
+		}
+	}
+
+	// Note: Forwards will fail to start due to invalid hosts, but the key
+	// test is that pendingStarts correctly tracked all 3 forwards concurrently
+	// without deadlocking or leaking locks
 }

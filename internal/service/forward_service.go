@@ -38,6 +38,10 @@ type ForwardService struct {
 	lastRebuildTime     map[string]time.Time // forwardID -> last rebuild time
 	baseBackoff         time.Duration        // base backoff (1 second)
 	maxBackoff          time.Duration        // max backoff (120 seconds)
+
+	// Pending starts tracking (prevents duplicate starts during slow SSH handshake)
+	pendingStarts map[string]bool // Track forward IDs currently being started
+	pendingMu     sync.Mutex      // Protect pendingStarts map
 }
 
 // ForwardWrapper wraps different forward implementations
@@ -66,6 +70,7 @@ func New(database *db.Database) *ForwardService {
 		lastRebuildTime:     make(map[string]time.Time),
 		baseBackoff:         1 * time.Second,   // base backoff 1s
 		maxBackoff:          120 * time.Second, // max backoff 120s
+		pendingStarts:       make(map[string]bool),
 	}
 }
 
@@ -83,6 +88,7 @@ func NewWithContext(ctx context.Context, database *db.Database) *ForwardService 
 		lastRebuildTime:     make(map[string]time.Time),
 		baseBackoff:         1 * time.Second,   // base backoff 1s
 		maxBackoff:          120 * time.Second, // max backoff 120s
+		pendingStarts:       make(map[string]bool),
 	}
 }
 
@@ -287,6 +293,17 @@ func (s *ForwardService) sync() {
 		s.mu.RUnlock()
 
 		if !exists {
+			// Check if this forward is already being started (prevents duplicate starts)
+			s.pendingMu.Lock()
+			if s.pendingStarts[fwd.ID] {
+				s.pendingMu.Unlock()
+				zap.L().Debug("Forward already starting, skipping",
+					zap.String("id", fwd.ID))
+				continue
+			}
+			s.pendingStarts[fwd.ID] = true
+			s.pendingMu.Unlock()
+
 			// Check if this forward has an error status from previous attempt
 			status, err := s.db.GetStatus(fwd.ID)
 			shouldStart := true
@@ -301,6 +318,11 @@ func (s *ForwardService) sync() {
 						zap.Duration("next_rebuild_in", nextRebuildIn),
 						zap.Int("consecutive_failures", s.consecutiveFailures[fwd.ID]))
 					shouldStart = false
+
+					// Release pending lock since we're not starting
+					s.pendingMu.Lock()
+					delete(s.pendingStarts, fwd.ID)
+					s.pendingMu.Unlock()
 				} else {
 					zap.L().Info("Starting error forward after backoff",
 						zap.String("id", fwd.ID),
@@ -318,6 +340,13 @@ func (s *ForwardService) sync() {
 
 			// Start in goroutine (don't block sync loop)
 			go func(f db.Forward) {
+				defer func() {
+					// Release pending lock when start completes (success or failure)
+					s.pendingMu.Lock()
+					delete(s.pendingStarts, f.ID)
+					s.pendingMu.Unlock()
+				}()
+
 				if err := s.startForward(&f); err != nil {
 					zap.L().Error("Failed to start forward",
 						zap.String("id", f.ID),
