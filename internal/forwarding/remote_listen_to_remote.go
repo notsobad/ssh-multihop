@@ -449,8 +449,11 @@ func (inf *RemoteListenToRemote) handleConnection(sourceConn net.Conn) {
 	// targetAddr is the full service address (e.g., "127.0.0.1:11434" or "0.0.0.0:11434")
 	targetConn, err := inf.targetPooledConn.Client.Dial("tcp", inf.targetAddr)
 	if err != nil {
-		zap.L().Error("Failed to dial target",
+		zap.L().Error("Failed to dial target service",
+			zap.String("forward", inf.String()),
 			zap.String("target", inf.targetAddr),
+			zap.String("target_host", inf.targetHost),
+			zap.String("forward_id", inf.forwardID),
 			zap.Error(err))
 		return
 	}

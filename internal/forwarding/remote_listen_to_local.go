@@ -336,7 +336,9 @@ func (rf *RemoteListenToLocal) handleConnection(remoteConn net.Conn) {
 		localConn, err = net.Dial("unix", rf.udsPath)
 		if err != nil {
 			zap.L().Error("Failed to dial local UDS",
+				zap.String("forward", rf.String()),
 				zap.String("uds_path", rf.udsPath),
+				zap.String("forward_id", rf.forwardID),
 				zap.Error(err))
 			return
 		}
@@ -348,7 +350,9 @@ func (rf *RemoteListenToLocal) handleConnection(remoteConn net.Conn) {
 		localConn, err = net.Dial("tcp", localDesc)
 		if err != nil {
 			zap.L().Error("Failed to dial local service",
+				zap.String("forward", rf.String()),
 				zap.String("local", localDesc),
+				zap.String("forward_id", rf.forwardID),
 				zap.Error(err))
 			return
 		}

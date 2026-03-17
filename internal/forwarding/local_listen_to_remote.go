@@ -303,7 +303,9 @@ func (lf *LocalListenToRemote) handleConnection(localConn net.Conn) {
 	remoteConn, err := mf.NewChannel(lf.targetAddr)
 	if err != nil {
 		zap.L().Error("Failed to create SSH channel",
+			zap.String("forward", lf.String()),
 			zap.String("target", lf.targetAddr),
+			zap.String("forward_id", lf.forwardID),
 			zap.Error(err))
 		lf.setErrorStatus(fmt.Sprintf("failed to create SSH channel: %v", err))
 		return
