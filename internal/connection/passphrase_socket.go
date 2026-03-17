@@ -47,8 +47,6 @@ func (ps *PassphraseSocket) Start() error {
 	}
 
 	ps.listener = listener
-	zap.L().Info("Passphrase socket started",
-		zap.String("socket", ps.socketPath))
 
 	go ps.serve()
 	return nil
