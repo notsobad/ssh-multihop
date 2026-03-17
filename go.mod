@@ -10,6 +10,7 @@ require (
 	github.com/xanzy/ssh-agent v0.3.3
 	go.uber.org/zap v1.27.1
 	golang.org/x/crypto v0.48.0
+	golang.org/x/term v0.40.0
 	gorm.io/driver/sqlite v1.6.0
 	gorm.io/gorm v1.31.1
 )
