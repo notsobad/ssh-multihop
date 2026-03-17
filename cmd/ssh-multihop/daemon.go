@@ -13,6 +13,7 @@ import (
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/agent"
 	"github.com/hallelujah-shih/ssh-multihop/internal/api"
+	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
 	"github.com/hallelujah-shih/ssh-multihop/internal/service"
 	"github.com/hallelujah-shih/ssh-multihop/internal/util"
@@ -94,6 +95,10 @@ var daemonCommand = &cli.Command{
 			Usage: "Log level (debug, info, warn, error, fatal)",
 			Value: "info",
 		},
+		&cli.StringFlag{
+			Name:  "passphrase-socket",
+			Usage: "Path to Unix socket for receiving SSH key passphrases (default: /run/user/<uid>/ssh-multihop/passphrase.sock)",
+		},
 	},
 	Action: func(c *cli.Context) error {
 		return runDaemon(c)
@@ -111,6 +116,7 @@ func runDaemon(c *cli.Context) error {
 	dbPath := c.String("db")
 	host := c.String("host")
 	port := c.Int("port")
+	passphraseSocketPath := c.String("passphrase-socket")
 
 	// Set default db path if not specified
 	// Use util.UserHomeDir() for setuid/setgid compatibility
@@ -122,15 +128,29 @@ func runDaemon(c *cli.Context) error {
 		dbPath = filepath.Join(homeDir, ".ssh-multihop", "ssh-multihop-fwd.db")
 	}
 
+	// Set default passphrase socket path if not specified
+	if passphraseSocketPath == "" {
+		// Use /run/user/<uid>/ssh-multihop/passphrase.sock
+		uid := os.Getuid()
+		passphraseSocketPath = fmt.Sprintf("/run/user/%d/ssh-multihop/passphrase.sock", uid)
+	}
+
 	// Ensure database directory exists
 	dbDir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(dbDir, 0755); err != nil {
 		return fmt.Errorf("failed to create database directory: %w", err)
 	}
 
+	// Ensure passphrase socket directory exists
+	socketDir := filepath.Dir(passphraseSocketPath)
+	if err := os.MkdirAll(socketDir, 0700); err != nil {
+		return fmt.Errorf("failed to create socket directory: %w", err)
+	}
+
 	zap.L().Info("Starting SSH multi-hop forwarding daemon",
 		zap.String("db_path", dbPath),
-		zap.String("api_addr", net.JoinHostPort(host, strconv.Itoa(port))))
+		zap.String("api_addr", net.JoinHostPort(host, strconv.Itoa(port))),
+		zap.String("passphrase_socket", passphraseSocketPath))
 
 	// Clean up any orphaned ssh-agent processes from previous crashes
 	if err := agent.CleanupOrphanedAgents(); err != nil {
@@ -147,6 +167,17 @@ func runDaemon(c *cli.Context) error {
 		// Continue anyway - might be able to use external agent or keys
 	}
 
+
+	// Start passphrase socket if configured
+	var passphraseSocket *connection.PassphraseSocket
+	if passphraseSocketPath != "" {
+		passphraseSocket = connection.NewPassphraseSocket(passphraseSocketPath)
+		if err := passphraseSocket.Start(); err != nil {
+			return fmt.Errorf("failed to start passphrase socket: %w", err)
+		}
+		defer passphraseSocket.Stop()
+		zap.L().Info("Passphrase socket started", zap.String("socket", passphraseSocketPath))
+	}
 	// Initialize database
 	database, err := db.New(db.Config{Path: dbPath})
 	if err != nil {

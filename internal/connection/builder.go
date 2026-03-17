@@ -27,6 +27,7 @@ type SSHClientConfigBuilder struct {
 	keepaliveInterval time.Duration
 	keepaliveTimeout  time.Duration
 	isDaemon          bool // Running in daemon mode (no TTY)
+	passphraseSocket  *PassphraseSocket
 }
 
 // sshAgent interface to allow mocking in tests
@@ -83,6 +84,13 @@ func (b *SSHClientConfigBuilder) GetSSHDir() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.sshDir
+}
+
+// SetPassphraseSocket sets the passphrase socket for retrieving SSH key passphrases.
+func (b *SSHClientConfigBuilder) SetPassphraseSocket(ps *PassphraseSocket) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.passphraseSocket = ps
 }
 
 // Build creates an SSH client configuration from a hop configuration.
@@ -350,9 +358,34 @@ func (b *SSHClientConfigBuilder) parsePrivateKeyWithPassphrase(keyPath string) (
 	// Check if the error indicates the key is encrypted
 	var parseKeyErr *ssh.PassphraseMissingError
 	if errors.As(err, &parseKeyErr) {
-		// Key is encrypted, prompt for passphrase
+		// Key is encrypted
 		zap.L().Debug("SSH key requires passphrase",
 			zap.String("key", keyPath))
+
+		// Try passphrase socket first
+		if b.passphraseSocket != nil {
+			// Parse the public key to get fingerprint
+			pubKey, err := ssh.ParsePublicKey(keyBytes)
+			if err != nil {
+				zap.L().Debug("Failed to parse public key for fingerprint",
+					zap.String("key", keyPath),
+					zap.Error(err))
+			} else {
+				fingerprint := ssh.FingerprintSHA256(pubKey)
+				if passphrase, ok := b.passphraseSocket.GetPassphrase(fingerprint); ok {
+					signer, err := ssh.ParsePrivateKeyWithPassphrase(keyBytes, []byte(passphrase))
+					if err == nil {
+						zap.L().Debug("Successfully used passphrase from socket",
+							zap.String("key", keyPath),
+							zap.String("fingerprint", fingerprint))
+						return signer, nil
+					}
+					zap.L().Warn("Passphrase from socket failed",
+						zap.String("key", keyPath),
+						zap.Error(err))
+				}
+			}
+		}
 
 		// Skip interactive prompts in daemon mode
 		if b.isDaemon {
