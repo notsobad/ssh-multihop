@@ -202,24 +202,26 @@ func (c *SSHChannelConn) Close() error {
 
 // LocalAddr returns the local network address.
 //
-// For SSH channels, this returns a zero-valued address as per
-// the SSH client Dial documentation.
+// If the underlying SSH channel is not yet established (c.conn == nil),
+// returns nil to clearly indicate no connection. Callers should check
+// for nil before using the address for logging or other purposes.
 func (c *SSHChannelConn) LocalAddr() net.Addr {
-	if c.conn != nil {
-		return c.conn.LocalAddr()
+	if c.conn == nil {
+		return nil
 	}
-	return &net.TCPAddr{}
+	return c.conn.LocalAddr()
 }
 
 // RemoteAddr returns the remote network address.
 //
-// For SSH channels, this returns a zero-valued address as per
-// the SSH client Dial documentation.
+// If the underlying SSH channel is not yet established (c.conn == nil),
+// returns nil to clearly indicate no connection. Callers should check
+// for nil before using the address for logging or other purposes.
 func (c *SSHChannelConn) RemoteAddr() net.Addr {
-	if c.conn != nil {
-		return c.conn.RemoteAddr()
+	if c.conn == nil {
+		return nil
 	}
-	return &net.TCPAddr{}
+	return c.conn.RemoteAddr()
 }
 
 // SetDeadline sets the read and write deadlines.

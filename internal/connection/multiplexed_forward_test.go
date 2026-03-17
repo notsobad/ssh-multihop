@@ -397,19 +397,19 @@ func TestSSHChannelConn_Addr_methods(t *testing.T) {
 		t.Error("RemoteAddr returned nil")
 	}
 
-	// Test without established connection
+	// Test without established connection - should return nil
 	sshConn2 := &SSHChannelConn{
 		conn: nil,
 	}
 
 	localAddr = sshConn2.LocalAddr()
-	if localAddr == nil {
-		t.Error("LocalAddr returned nil for unestablished connection")
+	if localAddr != nil {
+		t.Error("LocalAddr should return nil for unestablished connection")
 	}
 
 	remoteAddr = sshConn2.RemoteAddr()
-	if remoteAddr == nil {
-		t.Error("RemoteAddr returned nil for unestablished connection")
+	if remoteAddr != nil {
+		t.Error("RemoteAddr should return nil for unestablished connection")
 	}
 }
 
