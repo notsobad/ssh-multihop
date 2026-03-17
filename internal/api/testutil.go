@@ -26,7 +26,8 @@ func createTestService(t *testing.T) (*service.ForwardService, *db.Database, fun
 	require.NoError(t, err)
 
 	// Initialize service
-	svc := service.NewWithContext(context.Background(), database)
+	svc, err := service.NewWithContext(context.Background(), database)
+	require.NoError(t, err)
 
 	// Start service
 	err = svc.Start()

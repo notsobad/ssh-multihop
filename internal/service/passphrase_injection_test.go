@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
+	"github.com/stretchr/testify/require"
 )
 
 // TestPassphraseSocketInjection verifies that PassphraseSocket is correctly
@@ -13,7 +14,9 @@ func TestPassphraseSocketInjection(t *testing.T) {
 	testSocket := connection.NewPassphraseSocket("/tmp/test-passphrase.sock")
 
 	// Create ForwardService
-	svc := New(nil)
+	svc, err := New(nil)
+	require.NoError(t, err)
+	// Note: nil database is OK for this test since we only test passphrase socket injection
 
 	// Set passphrase socket
 	svc.SetPassphraseSocket(testSocket)
@@ -35,7 +38,9 @@ func TestPassphraseSocketInjection(t *testing.T) {
 // doesn't cause any issues.
 func TestNilPassphraseSocketInjection(t *testing.T) {
 	// Create ForwardService
-	svc := New(nil)
+	svc, err := New(nil)
+	require.NoError(t, err)
+	// Note: nil database is OK for this test since we only test passphrase socket injection
 
 	// Set nil passphrase socket (should not panic)
 	svc.SetPassphraseSocket(nil)

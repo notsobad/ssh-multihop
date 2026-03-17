@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/hallelujah-shih/ssh-multihop/internal/config"
+	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
 	"github.com/hallelujah-shih/ssh-multihop/internal/forwarding"
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
@@ -18,6 +21,9 @@ import (
 // ForwardService manages port forwards
 type ForwardService struct {
 	db *db.Database
+
+	// Connection pool for SSH connection reuse
+	pool *connection.ConnectionManager
 
 	// ctx is the root context for all operations
 	// When this context is cancelled, all forwards should stop
@@ -61,10 +67,18 @@ type ForwardWrapper struct {
 //
 // Deprecated: Use NewWithContext() instead for better context control.
 // This method creates an independent context that cannot be controlled externally.
-func New(database *db.Database) *ForwardService {
+func New(database *db.Database) (*ForwardService, error) {
 	ctx, cancel := context.WithCancel(context.Background())
+
+	// Create connection manager with hop config provider
+	pool := connection.NewConnectionManager(
+		connection.DefaultConfig(),
+		newHopConfigProvider(),
+	)
+
 	return &ForwardService{
 		db:                  database,
+		pool:                pool,
 		ctx:                 ctx,
 		cancel:              cancel,
 		forwards:            make(map[string]ForwardWrapper),
@@ -74,15 +88,23 @@ func New(database *db.Database) *ForwardService {
 		baseBackoff:         1 * time.Second,   // base backoff 1s
 		maxBackoff:          120 * time.Second, // max backoff 120s
 		pendingStarts:       make(map[string]bool),
-	}
+	}, nil
 }
 
 // NewWithContext creates a new ForwardService with external context control.
 // The provided context will be the root context for all operations.
-func NewWithContext(ctx context.Context, database *db.Database) *ForwardService {
+func NewWithContext(ctx context.Context, database *db.Database) (*ForwardService, error) {
 	childCtx, cancel := context.WithCancel(ctx)
+
+	// Create connection manager with hop config provider
+	pool := connection.NewConnectionManager(
+		connection.DefaultConfig(),
+		newHopConfigProvider(),
+	)
+
 	return &ForwardService{
 		db:                  database,
+		pool:                pool,
 		ctx:                 childCtx,
 		cancel:              cancel,
 		forwards:            make(map[string]ForwardWrapper),
@@ -92,7 +114,7 @@ func NewWithContext(ctx context.Context, database *db.Database) *ForwardService 
 		baseBackoff:         1 * time.Second,   // base backoff 1s
 		maxBackoff:          120 * time.Second, // max backoff 120s
 		pendingStarts:       make(map[string]bool),
-	}
+	}, nil
 }
 
 // Start starts all forwards from database
@@ -164,6 +186,13 @@ func (s *ForwardService) Stop() error {
 		zap.L().Info("Stopping forward", zap.String("id", id))
 		s.stopWrapper(wrapper)
 		delete(s.forwards, id)
+	}
+
+	// Close connection pool
+	if s.pool != nil {
+		if err := s.pool.Close(); err != nil {
+			zap.L().Warn("Error closing connection pool", zap.Error(err))
+		}
 	}
 
 	// Cancel context
@@ -242,6 +271,13 @@ func (s *ForwardService) StopWithContext(ctx context.Context) error {
 
 	// Clear forwards map
 	s.forwards = make(map[string]ForwardWrapper)
+
+	// Close connection pool
+	if s.pool != nil {
+		if err := s.pool.Close(); err != nil {
+			zap.L().Warn("Error closing connection pool", zap.Error(err))
+		}
+	}
 
 	// Cancel context
 	s.cancel()
@@ -613,14 +649,12 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 	switch fwd.Type {
 	case db.LocalListenToRemote:
 		// For SSH -L forwarding, use the full service address from database
-		// TODO: Phase 4 - ForwardService needs to create and use a connection pool
-		// For now, pass nil (connection will be created per forward, not pooled)
 		localFwd := forwarding.NewLocalListenToRemote(
 			bindAddr,        // Full bind address (e.g., "127.0.0.1:8888")
 			fwd.ServiceAddr, // Full service address (e.g., "127.0.0.1:8888" or "192.168.1.100:8888")
 			fwd.ID,
 			s.db,
-			nil, // TODO: Pass connection pool in Phase 4
+			s.pool, // Connection pool for SSH connection reuse
 			serviceHops,
 		)
 		// Set passphrase socket if available
@@ -634,14 +668,12 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 		}
 
 	case db.RemoteListenToLocal:
-		// TODO: Phase 4 - ForwardService needs to create and use a connection pool
-		// For now, pass nil (connection will be created per forward, not pooled)
 		remoteFwd := forwarding.NewRemoteListenToLocal(
 			bindAddr,        // Full bind address (e.g., "127.0.0.1:8888")
 			fwd.ServiceAddr, // Full service address (e.g., "127.0.0.1:8888" or "192.168.1.100:8888")
 			fwd.ID,
 			s.db,
-			nil, // TODO: Pass connection pool in Phase 4
+			s.pool, // Connection pool for SSH connection reuse
 			listenHops,
 		)
 		// Set passphrase socket if available
@@ -655,8 +687,6 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 		}
 
 	case db.RemoteListenToRemote:
-		// TODO: Phase 4 - ForwardService needs to create and use a connection pool
-		// For now, pass nil (connection will be created per forward, not pooled)
 		relayFwd := forwarding.NewRemoteListenToRemote(
 			fwd.ListenAddr, // Full listen address (e.g., "127.0.0.1:11434")
 			fwd.ListenHost, // SSH hostname (e.g., "vmr.u24")
@@ -668,7 +698,7 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 			serviceHops,
 			fwd.ID,
 			s.db,
-			nil, // TODO: Pass connection pool in Phase 4
+			s.pool, // Connection pool for SSH connection reuse
 			fwd.MaxConns,
 		)
 		// Set passphrase socket if available
@@ -976,4 +1006,133 @@ func (s *ForwardService) getHopsForHost(hostname string) ([]*tunnel.HopConfig, e
 	}
 
 	return hops, nil
+}
+
+// newHopConfigProvider creates a HopConfigProvider for the connection pool
+//
+// This provider is called when the pool needs to establish a new connection.
+// It takes a ConnectionSignature and returns the hop configuration and SSH client
+// config builder needed to establish the connection.
+func newHopConfigProvider() connection.HopConfigProvider {
+	return func(sig connection.ConnectionSignature) ([]*tunnel.HopConfig, *connection.SSHClientConfigBuilder, error) {
+		// Build hop chain from signature
+		hops, err := buildHopsFromSignature(sig)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to build hops from signature: %w", err)
+		}
+
+		// Create SSH client config builder
+		builder := connection.NewSSHClientConfigBuilder()
+
+		return hops, builder, nil
+	}
+}
+
+// buildHopsFromSignature converts a ConnectionSignature to a hop chain
+//
+// This is the inverse operation of buildSignature() in forwards.
+// It reconstructs the hop chain from the signature's jump chain and destination.
+// It queries SSH config to get complete hop configurations.
+func buildHopsFromSignature(sig connection.ConnectionSignature) ([]*tunnel.HopConfig, error) {
+	// If hostname is empty, return empty hop chain
+	if sig.Hostname == "" {
+		return []*tunnel.HopConfig{}, nil
+	}
+
+	// Get SSH config path
+	homeDir, err := util.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get home directory: %w", err)
+	}
+	configPath := filepath.Join(homeDir, ".ssh", "config")
+
+	// Parse SSH config
+	parser := config.NewParser()
+	_, err = parser.ParseConfig(configPath)
+	if err != nil {
+		// If SSH config doesn't exist, continue with minimal config
+		// This allows the system to work without ~/.ssh/config
+		parser = nil
+	}
+
+	// Build hop chain from jump hosts + final destination
+	hops := make([]*tunnel.HopConfig, 0, len(sig.JumpChain)+1)
+
+	// Add all jump hosts to the hop chain
+	for _, jumpHost := range sig.JumpChain {
+		hop, err := buildHopFromHost(parser, jumpHost)
+		if err != nil {
+			return nil, fmt.Errorf("failed to build hop for jump host %s: %w", jumpHost, err)
+		}
+		hops = append(hops, hop)
+	}
+
+	// Add the final destination hop
+	finalHop := &tunnel.HopConfig{
+		Host:     sig.Hostname,
+		HostName: sig.Hostname,
+		Port:     sig.Port,
+		User:     sig.Username,
+	}
+
+	// Try to get additional config from SSH config for final destination
+	if parser != nil {
+		if hostConfig, err := parser.GetHostConfig(sig.Hostname); err == nil {
+			// Merge SSH config with signature values (signature takes precedence)
+			if finalHop.HostName == "" || finalHop.HostName == sig.Hostname {
+				finalHop.HostName = hostConfig.HostName
+			}
+			if finalHop.Port == 0 && hostConfig.Port != 0 {
+				finalHop.Port = hostConfig.Port
+			}
+			if finalHop.User == "" && hostConfig.User != "" {
+				finalHop.User = hostConfig.User
+			}
+			if hostConfig.IdentityFile != "" {
+				finalHop.IdentityFile = hostConfig.IdentityFile
+			}
+		}
+	}
+
+	// Apply defaults for final hop
+	if finalHop.HostName == "" {
+		finalHop.HostName = sig.Hostname
+	}
+	if finalHop.Port == 0 {
+		finalHop.Port = 22
+	}
+
+	hops = append(hops, finalHop)
+
+	return hops, nil
+}
+
+// buildHopFromHost builds a HopConfig for a host by querying SSH config
+func buildHopFromHost(parser *config.Parser, host string) (*tunnel.HopConfig, error) {
+	hop := &tunnel.HopConfig{
+		Host: host,
+	}
+
+	if parser != nil {
+		// Try to get config from SSH config
+		hostConfig, err := parser.GetHostConfig(host)
+		if err == nil {
+			// Found in SSH config
+			hop.HostName = hostConfig.HostName
+			hop.Port = hostConfig.Port
+			hop.User = hostConfig.User
+			hop.IdentityFile = hostConfig.IdentityFile
+			hop.CertificateFile = hostConfig.CertificateFile
+		}
+	}
+
+	// Apply defaults
+	if hop.HostName == "" {
+		hop.HostName = host
+	}
+	if hop.Port == 0 {
+		hop.Port = 22
+	}
+
+	return hop, nil
 }

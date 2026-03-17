@@ -48,7 +48,8 @@ func TestForwardService_New(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
 
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	assert.NotNil(t, service)
 	assert.Equal(t, database, service.db)
@@ -64,7 +65,8 @@ func TestForwardService_New(t *testing.T) {
 func TestForwardService_CreateForward(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Test creating a local_listen_to_remote forward
 	forward := &db.Forward{
@@ -76,7 +78,7 @@ func TestForwardService_CreateForward(t *testing.T) {
 		Description: "Test forward",
 	}
 
-	err := service.CreateForward(forward)
+	err = service.CreateForward(forward)
 	assert.NoError(t, err)
 	assert.NotEmpty(t, forward.ID)
 
@@ -95,7 +97,8 @@ func TestForwardService_CreateForward(t *testing.T) {
 func TestForwardService_CreateForward_InvalidAddress(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	tests := []struct {
 		name        string
@@ -151,7 +154,7 @@ func TestForwardService_CreateForward_InvalidAddress(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := service.CreateForward(tt.forward)
+			err = service.CreateForward(tt.forward)
 			assert.Error(t, err)
 			assert.Contains(t, err.Error(), tt.expectError)
 		})
@@ -162,7 +165,8 @@ func TestForwardService_CreateForward_InvalidAddress(t *testing.T) {
 func TestForwardService_ListForwards(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Create multiple forwards with unique addresses to avoid ID conflicts
 	forwards := []*db.Forward{
@@ -183,7 +187,7 @@ func TestForwardService_ListForwards(t *testing.T) {
 	}
 
 	for _, fwd := range forwards {
-		err := service.CreateForward(fwd)
+		err = service.CreateForward(fwd)
 		assert.NoError(t, err)
 	}
 
@@ -207,7 +211,8 @@ func TestForwardService_ListForwards(t *testing.T) {
 func TestForwardService_GetForward(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Create a forward with unique address
 	forward := &db.Forward{
@@ -217,7 +222,7 @@ func TestForwardService_GetForward(t *testing.T) {
 		ListenAddr:  "127.0.0.1:8201",
 		ServiceAddr: "127.0.0.1:8201",
 	}
-	err := service.CreateForward(forward)
+	err = service.CreateForward(forward)
 	require.NoError(t, err)
 
 	// Get the forward
@@ -236,7 +241,8 @@ func TestForwardService_GetForward(t *testing.T) {
 func TestForwardService_DeleteForward(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Create a forward with unique address
 	forward := &db.Forward{
@@ -246,7 +252,7 @@ func TestForwardService_DeleteForward(t *testing.T) {
 		ListenAddr:  "127.0.0.1:8301",
 		ServiceAddr: "127.0.0.1:8301",
 	}
-	err := service.CreateForward(forward)
+	err = service.CreateForward(forward)
 	require.NoError(t, err)
 
 	// Delete the forward
@@ -266,7 +272,8 @@ func TestForwardService_DeleteForward(t *testing.T) {
 func TestForwardService_GetStatus(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Create a forward with unique address
 	forward := &db.Forward{
@@ -276,7 +283,7 @@ func TestForwardService_GetStatus(t *testing.T) {
 		ListenAddr:  "127.0.0.1:8401",
 		ServiceAddr: "127.0.0.1:8401",
 	}
-	err := service.CreateForward(forward)
+	err = service.CreateForward(forward)
 	require.NoError(t, err)
 
 	// Create a status
@@ -304,7 +311,8 @@ func TestForwardService_GetStatus(t *testing.T) {
 func TestForwardService_ListStatuses(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Create multiple forwards with unique addresses
 	forwards := []*db.Forward{
@@ -325,7 +333,7 @@ func TestForwardService_ListStatuses(t *testing.T) {
 	}
 
 	for _, fwd := range forwards {
-		err := service.CreateForward(fwd)
+		err = service.CreateForward(fwd)
 		require.NoError(t, err)
 
 		status := &db.ForwardStatus{
@@ -347,7 +355,8 @@ func TestForwardService_ListStatuses(t *testing.T) {
 func TestForwardService_Start(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Create a forward with unique address and invalid host to test error handling
 	forward := &db.Forward{
@@ -357,7 +366,7 @@ func TestForwardService_Start(t *testing.T) {
 		ListenAddr:  "127.0.0.1:8601",
 		ServiceAddr: "127.0.0.1:8601",
 	}
-	err := service.CreateForward(forward)
+	err = service.CreateForward(forward)
 	require.NoError(t, err)
 
 	// Start the service
@@ -384,10 +393,11 @@ func TestForwardService_Start(t *testing.T) {
 func TestForwardService_Start_EmptyDatabase(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Start with empty database
-	err := service.Start()
+	err = service.Start()
 	assert.NoError(t, err)
 	assert.Len(t, service.forwards, 0)
 
@@ -400,7 +410,8 @@ func TestForwardService_Start_EmptyDatabase(t *testing.T) {
 func TestForwardService_ShouldRebuild(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	forwardID := "test-forward-1"
 
@@ -462,7 +473,8 @@ func TestForwardService_ShouldRebuild(t *testing.T) {
 func TestForwardService_CalculateBackoff(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	tests := []struct {
 		failures         int
@@ -492,7 +504,8 @@ func TestForwardService_CalculateBackoff(t *testing.T) {
 func TestForwardService_RecordRebuildFailure(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	forwardID := "test-forward-2"
 
@@ -517,7 +530,8 @@ func TestForwardService_RecordRebuildFailure(t *testing.T) {
 func TestForwardService_RecordRebuildSuccess(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	forwardID := "test-forward-3"
 
@@ -541,7 +555,8 @@ func TestForwardService_RecordRebuildSuccess(t *testing.T) {
 func TestForwardService_UpdateStatus(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	forwardID := "test-forward-4"
 
@@ -569,10 +584,11 @@ func TestForwardService_UpdateStatus(t *testing.T) {
 func TestForwardService_Stop(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Start the service
-	err := service.Start()
+	err = service.Start()
 	assert.NoError(t, err)
 
 	// Verify context is not cancelled
@@ -600,10 +616,11 @@ func TestForwardService_Stop(t *testing.T) {
 func TestForwardService_ConcurrentAccess(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Start service
-	err := service.Start()
+	err = service.Start()
 	require.NoError(t, err)
 	defer func() {
 		if err := service.Stop(); err != nil {
@@ -659,7 +676,8 @@ func TestForwardService_ConcurrentAccess(t *testing.T) {
 func TestPendingStartsPreventsRace(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Create test forward with invalid host to prevent actual connection
 	testForward := &db.Forward{
@@ -716,7 +734,8 @@ func TestPendingStartsPreventsRace(t *testing.T) {
 func TestPendingStartsReleaseOnBackoffSkip(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Create test forward
 	testForward := &db.Forward{
@@ -772,7 +791,8 @@ func TestPendingStartsReleaseOnBackoffSkip(t *testing.T) {
 func TestPendingStartsConcurrentDifferentForwards(t *testing.T) {
 	setupTestLogger()
 	database := setupTestDB(t)
-	service := New(database)
+	service, err := New(database)
+	require.NoError(t, err)
 
 	// Create 3 different test forwards with unique addresses
 	numForwards := 3

@@ -213,7 +213,10 @@ func runDaemon(c *cli.Context) error {
 	defer rootCancel() // Ensure all derived contexts are cancelled
 
 	// Initialize service with root context
-	svc := service.NewWithContext(rootCtx, database)
+	svc, err := service.NewWithContext(rootCtx, database)
+	if err != nil {
+		return fmt.Errorf("failed to create service: %w", err)
+	}
 
 	// Set passphrase socket if available
 	if passphraseSocket != nil {

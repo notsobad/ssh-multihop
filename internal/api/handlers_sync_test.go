@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
 	"github.com/hallelujah-shih/ssh-multihop/internal/service"
+	"github.com/stretchr/testify/require"
 )
 
 // TestCreateForwardAsync tests sync=false (default behavior)
@@ -27,7 +28,8 @@ func TestCreateForwardAsync(t *testing.T) {
 		}
 	}()
 
-	svc := service.NewWithContext(context.Background(), database)
+	svc, err := service.NewWithContext(context.Background(), database)
+	require.NoError(t, err)
 	handlers := New(svc, database)
 
 	// Create request
@@ -85,7 +87,8 @@ func TestCreateForwardSyncTimeout(t *testing.T) {
 		}
 	}()
 
-	svc := service.NewWithContext(context.Background(), database)
+	svc, err := service.NewWithContext(context.Background(), database)
+	require.NoError(t, err)
 	handlers := New(svc, database)
 
 	// Create request with invalid forward (will never become active)
@@ -159,7 +162,8 @@ func TestCreateForwardSyncImmediateError(t *testing.T) {
 		}
 	}()
 
-	svc := service.NewWithContext(context.Background(), database)
+	svc, err := service.NewWithContext(context.Background(), database)
+	require.NoError(t, err)
 	handlers := New(svc, database)
 
 	// Create request with invalid configuration (will fail validation)
