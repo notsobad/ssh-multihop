@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
@@ -15,12 +17,14 @@ import (
 // Handlers handles HTTP requests
 type Handlers struct {
 	service *service.ForwardService
+	db      *db.Database
 }
 
 // New creates a new Handlers instance
-func New(svc *service.ForwardService) *Handlers {
+func New(svc *service.ForwardService, database *db.Database) *Handlers {
 	return &Handlers{
 		service: svc,
+		db:      database,
 	}
 }
 
@@ -40,6 +44,44 @@ type CreateForwardRequest struct {
 	ServiceAddr string         `json:"service_addr" binding:"required"`
 	MaxConns    int            `json:"max_conns" binding:"omitempty,min=0"`
 	Description string         `json:"description" binding:"omitempty,max=500"`
+	Sync        bool           `json:"sync,omitempty"` // If true, wait for forward to become active
+}
+
+const (
+	// syncTimeout is the maximum time to wait for a forward to become active
+	syncTimeout = 30 * time.Second
+	// syncPollInterval is how often to check the forward status
+	syncPollInterval = 500 * time.Millisecond
+)
+
+// waitForActiveStatus polls the database until the forward reaches "active" status
+// or times out after 30 seconds. Returns the final status (which may be "running" or "error").
+func waitForActiveStatus(db *db.Database, forwardID string) (*db.ForwardStatus, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
+	defer cancel()
+
+	ticker := time.NewTicker(syncPollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("timeout waiting for forward to become active")
+		case <-ticker.C:
+			status, err := db.GetStatus(forwardID)
+			if err != nil {
+				// If no status yet, keep waiting
+				continue
+			}
+			// Check for final statuses
+			if status.Status == "running" {
+				return status, nil
+			}
+			if status.Status == "error" {
+				return status, nil
+			}
+		}
+	}
 }
 
 // CreateForward handles POST /api/v1/forwards
@@ -111,6 +153,52 @@ func (h *Handlers) CreateForward(c *gin.Context) {
 			Error:   "Failed to create forward",
 			Details: err.Error(),
 			Code:    "CREATE_FAILED",
+		})
+		return
+	}
+
+	// If sync=true, wait for forward to become active
+	if req.Sync {
+		zap.L().Info("Sync mode enabled, waiting for forward to become active",
+			zap.String("id", forward.ID))
+
+		status, err := waitForActiveStatus(h.db, forward.ID)
+		if err != nil {
+			// Timeout waiting for active status
+			zap.L().Warn("Timeout waiting for forward to become active",
+				zap.String("id", forward.ID),
+				zap.Error(err))
+			c.JSON(http.StatusAccepted, gin.H{
+				"id":           forward.ID,
+				"status":       "pending",
+				"error_message": "Timeout waiting for forward to become active",
+			})
+			return
+		}
+
+		// Return the final status
+		zap.L().Info("Forward status determined",
+			zap.String("id", forward.ID),
+			zap.String("status", status.Status))
+
+		responseStatus := http.StatusCreated
+		if status.Status == "error" {
+			responseStatus = http.StatusAccepted
+		}
+
+		c.JSON(responseStatus, gin.H{
+			"id":            forward.ID,
+			"type":          forward.Type,
+			"listen_host":   forward.ListenHost,
+			"service_host":  forward.ServiceHost,
+			"listen_addr":   forward.ListenAddr,
+			"service_addr":  forward.ServiceAddr,
+			"max_conns":     forward.MaxConns,
+			"description":   forward.Description,
+			"created_at":    forward.CreatedAt,
+			"updated_at":    forward.UpdatedAt,
+			"status":        status.Status,
+			"error_message": status.ErrorMessage,
 		})
 		return
 	}

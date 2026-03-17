@@ -45,11 +45,11 @@ func createTestService(t *testing.T) (*service.ForwardService, *db.Database, fun
 // createTestServer creates a test HTTP server with Gin router and API handlers
 //
 //nolint:unused // Used by integration tests with build tag
-func createTestServer(t *testing.T, svc *service.ForwardService) *gin.Engine {
+func createTestServer(t *testing.T, svc *service.ForwardService, database *db.Database) *gin.Engine {
 	// Create router
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	handlers := New(svc)
+	handlers := New(svc, database)
 
 	// Register all routes
 	router.POST("/api/v1/forwards", handlers.CreateForward)
@@ -68,8 +68,8 @@ func createTestServer(t *testing.T, svc *service.ForwardService) *gin.Engine {
 //
 //nolint:unused // Used by integration tests with build tag
 func setupIntegrationTest(t *testing.T) (*service.ForwardService, *gin.Engine, string, func()) {
-	svc, _, cleanup := createTestService(t)
-	router := createTestServer(t, svc)
+	svc, database, cleanup := createTestService(t)
+	router := createTestServer(t, svc, database)
 
 	// Get tmpDir path for potential additional cleanup
 	tmpDir := filepath.Dir(os.TempDir() + "/api-test-*")

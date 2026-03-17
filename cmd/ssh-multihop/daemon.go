@@ -185,7 +185,7 @@ func runDaemon(c *cli.Context) error {
 	server := api.NewServer(api.Config{
 		Host: host,
 		Port: port,
-	}, svc)
+	}, svc, database)
 
 	// Setup signal handling
 	sigCh := make(chan os.Signal, 1)

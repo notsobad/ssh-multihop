@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/hallelujah-shih/ssh-multihop/internal/db"
 	"github.com/hallelujah-shih/ssh-multihop/internal/service"
 	"go.uber.org/zap"
 )
@@ -17,6 +18,7 @@ import (
 type Server struct {
 	httpServer *http.Server
 	service    *service.ForwardService
+	db         *db.Database
 }
 
 // Config holds server configuration
@@ -26,7 +28,7 @@ type Config struct {
 }
 
 // NewServer creates a new API server
-func NewServer(cfg Config, svc *service.ForwardService) *Server {
+func NewServer(cfg Config, svc *service.ForwardService, database *db.Database) *Server {
 	// Set Gin to release mode
 	gin.SetMode(gin.ReleaseMode)
 
@@ -34,7 +36,7 @@ func NewServer(cfg Config, svc *service.ForwardService) *Server {
 	router := gin.Default()
 
 	// Create handlers
-	handlers := New(svc)
+	handlers := New(svc, database)
 
 	// Register routes
 	v1 := router.Group("/api/v1")
@@ -62,6 +64,7 @@ func NewServer(cfg Config, svc *service.ForwardService) *Server {
 	return &Server{
 		httpServer: httpServer,
 		service:    svc,
+		db:         database,
 	}
 }
 
