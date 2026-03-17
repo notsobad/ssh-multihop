@@ -46,10 +46,10 @@ type RemoteListenToLocal struct {
 	// Connection management - uses connection pool
 	pool             *connection.ConnectionManager // Connection pool for SSH connections
 	hopChain         []*tunnel.HopConfig
-	pooledConn       *connection.PooledConnection   // Active pooled connection for this forward
-	activeConns      map[net.Conn]struct{} // Track active connections for clean shutdown
-	connMu           sync.RWMutex          // Protects activeConns
-	passphraseSocket interface{}           // For SSH key passphrase retrieval
+	pooledConn       *connection.PooledConnection // Active pooled connection for this forward
+	activeConns      map[net.Conn]struct{}        // Track active connections for clean shutdown
+	connMu           sync.RWMutex                 // Protects activeConns
+	passphraseSocket interface{}                  // For SSH key passphrase retrieval
 
 	// UDS support - when set, dial UDS instead of TCP
 	udsPath string

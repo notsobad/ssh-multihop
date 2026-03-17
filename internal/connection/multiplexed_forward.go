@@ -124,10 +124,10 @@ func (mf *MultiplexedForward) NewChannel(target string) (net.Conn, error) {
 
 	// Return wrapped connection that manages lifecycle
 	return &SSHChannelConn{
-		conn:        sshConn,
-		pool:        mf.pool,
-		pooledConn:  conn,
-		forwardID:   mf.forwardID,
+		conn:       sshConn,
+		pool:       mf.pool,
+		pooledConn: conn,
+		forwardID:  mf.forwardID,
 	}, nil
 }
 

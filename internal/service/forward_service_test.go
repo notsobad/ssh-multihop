@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -35,12 +36,18 @@ func setupTestDB(t *testing.T) *db.Database {
 
 // setupTestLogger initializes zap logger for tests
 func setupTestLogger() {
-	// Initialize test logger (discard output to keep tests clean)
-	logger, err := zap.NewDevelopment()
-	if err != nil {
-		panic(err)
+	// Initialize test logger with minimal output to keep tests clean
+	// Use nop logger by default - tests can override with DEBUG_TESTS=1 if needed
+	if os.Getenv("DEBUG_TESTS") == "1" {
+		logger, err := zap.NewDevelopment()
+		if err != nil {
+			panic(err)
+		}
+		zap.ReplaceGlobals(logger)
+	} else {
+		// Use no-op logger for normal test runs - silent but functional
+		zap.ReplaceGlobals(zap.NewNop())
 	}
-	zap.ReplaceGlobals(logger)
 }
 
 // TestForwardService_New tests creating a new ForwardService

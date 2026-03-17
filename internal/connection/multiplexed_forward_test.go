@@ -1,30 +1,12 @@
 package connection
 
 import (
-	"errors"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 )
-
-// mockSSHClientForMultiplexed is a mock SSH client for testing MultiplexedForward
-type mockSSHClientForMultiplexed struct {
-	dialFunc func(network, addr string) (net.Conn, error)
-	closeErr error
-}
-
-func (m *mockSSHClientForMultiplexed) Dial(network, addr string) (net.Conn, error) {
-	if m.dialFunc != nil {
-		return m.dialFunc(network, addr)
-	}
-	return nil, errors.New("dial not implemented")
-}
-
-func (m *mockSSHClientForMultiplexed) Close() error {
-	return m.closeErr
-}
 
 // mockNetConn is a mock net.Conn for testing MultiplexedForward
 type mockNetConn struct {
@@ -99,7 +81,7 @@ func mockHopConfigProviderForMultiplexed(sig ConnectionSignature) ([]*tunnel.Hop
 // TestNewMultiplexedForward tests creating a new MultiplexedForward
 func TestNewMultiplexedForward(t *testing.T) {
 	pool := NewConnectionManager(DefaultConfig(), mockHopConfigProviderForMultiplexed)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	sig := ConnectionSignature{
 		Username: "testuser",
@@ -141,7 +123,7 @@ func TestMultiplexedForward_Connect(t *testing.T) {
 
 	// Test with nil provider - should fail
 	pool := NewConnectionManager(DefaultConfig(), nil)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	sig := ConnectionSignature{
 		Username: "testuser",
@@ -179,16 +161,14 @@ func TestMultiplexedForward_Connect_returns_wrapper(t *testing.T) {
 	}
 
 	pool := NewConnectionManager(DefaultConfig(), mockHopConfigProviderForMultiplexed)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	mf := NewMultiplexedForward(pool, sig, "test-forward")
 
 	// Connect should return a wrapper (will fail to actually connect, but we can check the structure)
 	wrapper, err := mf.Connect()
-	if err != nil {
-		// Expected to fail since we don't have real SSH credentials
-		// But we can still verify the structure before the error
-	}
+	// Error is expected since we don't have real SSH credentials
+	_ = err // Explicitly ignore error as it's expected
 
 	// If we got a wrapper, verify its structure
 	if wrapper != nil {
@@ -217,15 +197,14 @@ func TestMultiplexedForward_NewChannel(t *testing.T) {
 	}
 
 	pool := NewConnectionManager(DefaultConfig(), mockHopConfigProviderForMultiplexed)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	mf := NewMultiplexedForward(pool, sig, "test-forward")
 
 	// NewChannel with nil provider will fail, but we can verify structure
 	_, err := mf.NewChannel("127.0.0.1:8888")
-	if err == nil {
-		// Might fail without real credentials, which is expected
-	}
+	// Error is expected without real credentials
+	_ = err // Explicitly ignore error as it's expected
 
 	// Close should work even without calling NewChannel
 	err = mf.Close()
@@ -237,7 +216,7 @@ func TestMultiplexedForward_NewChannel(t *testing.T) {
 // TestMultiplexedForward_Close tests the Close method
 func TestMultiplexedForward_Close(t *testing.T) {
 	pool := NewConnectionManager(DefaultConfig(), mockHopConfigProviderForMultiplexed)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	sig := ConnectionSignature{
 		Username: "testuser",
@@ -265,7 +244,7 @@ func TestMultiplexedForward_Close(t *testing.T) {
 // TestSSHChannelConn_Close_idempotent tests that Close is idempotent
 func TestSSHChannelConn_Close_idempotent(t *testing.T) {
 	pool := NewConnectionManager(DefaultConfig(), mockHopConfigProviderForMultiplexed)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	sig := ConnectionSignature{
 		Username: "testuser",
@@ -309,7 +288,7 @@ func TestSSHChannelConn_Close_idempotent(t *testing.T) {
 // TestSSHChannelConn_ReadWrite_before_established tests Read/Write before connection is established
 func TestSSHChannelConn_ReadWrite_before_established(t *testing.T) {
 	pool := NewConnectionManager(DefaultConfig(), mockHopConfigProviderForMultiplexed)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	sig := ConnectionSignature{
 		Username: "testuser",
@@ -342,7 +321,7 @@ func TestSSHChannelConn_ReadWrite_before_established(t *testing.T) {
 // TestSSHChannelConn_SetConnection tests SetConnection
 func TestSSHChannelConn_SetConnection(t *testing.T) {
 	pool := NewConnectionManager(DefaultConfig(), mockHopConfigProviderForMultiplexed)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	sig := ConnectionSignature{
 		Username: "testuser",

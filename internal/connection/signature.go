@@ -14,8 +14,9 @@ import (
 // that can be reused across multiple forwards.
 //
 // Example:
-//   Direct connection: user@host:port
-//   Via jump hosts: user@host:port via jump1,jump2
+//
+//	Direct connection: user@host:port
+//	Via jump hosts: user@host:port via jump1,jump2
 type ConnectionSignature struct {
 	// Username is the SSH username (e.g., "root")
 	Username string

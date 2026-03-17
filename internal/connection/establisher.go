@@ -60,10 +60,12 @@ func Establish(hops []*tunnel.HopConfig, builder *SSHClientConfigBuilder) (final
 
 		// Configure TCP keepalive to detect connection breaks faster
 		// This helps detect remote host reboots much faster than system default (7200s)
-		// Uses SyscallConn to avoid interfering with Go's netpoller
-		if err := util.SetTCPKeepalive(conn); err != nil {
-			_ = conn.Close()
-			return nil, nil, fmt.Errorf("failed to configure TCP keepalive for hop %d (%s): %w", i, hop.Host, err)
+		// Only applies to direct TCP connections (first hop), not SSH-tunneled connections
+		if i == 0 {
+			if err := util.SetTCPKeepalive(conn); err != nil {
+				_ = conn.Close()
+				return nil, nil, fmt.Errorf("failed to configure TCP keepalive for hop %d (%s): %w", i, hop.Host, err)
+			}
 		}
 
 		// Create SSH client connection

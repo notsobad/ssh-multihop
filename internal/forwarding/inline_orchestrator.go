@@ -234,7 +234,7 @@ func (ifo *InlineForwardOrchestrator) Stop() error {
 
 	// Close connection pool
 	if ifo.pool != nil {
-		ifo.pool.Close()
+		_ = ifo.pool.Close()
 	}
 
 	return nil

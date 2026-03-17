@@ -21,9 +21,13 @@ build:
 dev:
 	go build -v -o ssh-multihop ./cmd/ssh-multihop
 
-# Run all tests
+# Run all tests (quiet mode by default)
 test:
 	go test ./... -v
+
+# Run tests with verbose logging (for debugging)
+test-verbose:
+	DEBUG_TESTS=1 go test ./... -v
 
 # Run integration tests
 test-integration:

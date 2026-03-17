@@ -51,8 +51,8 @@ type RemoteListenToRemote struct {
 
 	// Connection management - uses connection pool
 	pool             *connection.ConnectionManager // Connection pool for SSH connections
-	sourcePooledConn *connection.PooledConnection   // Active pooled connection for source (listener)
-	targetPooledConn *connection.PooledConnection   // Active pooled connection for target (service)
+	sourcePooledConn *connection.PooledConnection  // Active pooled connection for source (listener)
+	targetPooledConn *connection.PooledConnection  // Active pooled connection for target (service)
 	listener         net.Listener                  // Listener on source host for accepting connections
 	connMap          map[net.Conn]struct{}         // Track active connections for clean shutdown
 	connMu           sync.RWMutex                  // Protects connMap

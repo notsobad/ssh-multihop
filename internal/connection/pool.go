@@ -88,6 +88,9 @@ type ConnectionManager struct {
 
 	// wg waits for the background goroutine to finish.
 	wg sync.WaitGroup
+
+	// closeOnce ensures Close() is idempotent.
+	closeOnce sync.Once
 }
 
 // NewConnectionManager creates a new ConnectionManager with the given config.
@@ -358,27 +361,30 @@ func (cm *ConnectionManager) closeConnection(conn *PooledConnection) {
 }
 
 // Close closes all connections in the pool and stops the background goroutine.
+// This method is idempotent - calling it multiple times is safe.
 func (cm *ConnectionManager) Close() error {
-	// Signal background goroutine to stop
-	close(cm.done)
-	cm.wg.Wait()
+	var err error
+	cm.closeOnce.Do(func() {
+		// Signal background goroutine to stop
+		close(cm.done)
+		cm.wg.Wait()
 
-	// Close all connections
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
+		// Close all connections
+		cm.mu.Lock()
+		defer cm.mu.Unlock()
 
-	for hash, conn := range cm.pools {
-		// Unregister from health checker
-		cm.healthChecker.Unregister(conn)
+		for hash, conn := range cm.pools {
+			// Unregister from health checker
+			cm.healthChecker.Unregister(conn)
 
-		conn.Close()
-		delete(cm.pools, hash)
-	}
+			conn.Close()
+			delete(cm.pools, hash)
+		}
 
-	// Close health checker
-	_ = cm.healthChecker.Close()
-
-	return nil
+		// Close health checker
+		err = cm.healthChecker.Close()
+	})
+	return err
 }
 
 // Stats returns current statistics about the connection pool.

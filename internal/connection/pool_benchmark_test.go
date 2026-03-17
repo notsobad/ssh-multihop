@@ -28,13 +28,13 @@ func BenchmarkConnectionPoolCreation(b *testing.B) {
 	if err != nil {
 		b.Fatalf("Failed to create temp database: %v", err)
 	}
-	defer os.Remove(tmpDB)
+	defer func() { _ = os.Remove(tmpDB) }()
 
 	database, err := db.New(db.Config{Path: tmpDB})
 	if err != nil {
 		b.Fatalf("Failed to open database: %v", err)
 	}
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create ForwardService with connection pool
 	ctx, cancel := context.WithCancel(context.Background())
@@ -44,7 +44,7 @@ func BenchmarkConnectionPoolCreation(b *testing.B) {
 	if err != nil {
 		b.Fatalf("Failed to create service: %v", err)
 	}
-	defer svc.Stop()
+	defer func() { _ = svc.Stop() }()
 
 	b.ResetTimer()
 
@@ -74,13 +74,13 @@ func BenchmarkNoPoolCreation(b *testing.B) {
 	if err != nil {
 		b.Fatalf("Failed to create temp database: %v", err)
 	}
-	defer os.Remove(tmpDB)
+	defer func() { _ = os.Remove(tmpDB) }()
 
 	database, err := db.New(db.Config{Path: tmpDB})
 	if err != nil {
 		b.Fatalf("Failed to open database: %v", err)
 	}
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create ForwardService with connection pool
 	ctx, cancel := context.WithCancel(context.Background())
@@ -90,7 +90,7 @@ func BenchmarkNoPoolCreation(b *testing.B) {
 	if err != nil {
 		b.Fatalf("Failed to create service: %v", err)
 	}
-	defer svc.Stop()
+	defer func() { _ = svc.Stop() }()
 
 	b.ResetTimer()
 
@@ -121,7 +121,7 @@ func BenchmarkConcurrentAcquireRelease(b *testing.B) {
 		connection.DefaultConfig(),
 		createTestHopConfigProvider(),
 	)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	sig := createTestSignature()
 
@@ -158,7 +158,7 @@ func BenchmarkConnectionReuse(b *testing.B) {
 		connection.DefaultConfig(),
 		createTestHopConfigProvider(),
 	)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	sig := createTestSignature()
 
@@ -194,7 +194,7 @@ func BenchmarkMemoryUsage(b *testing.B) {
 		connection.DefaultConfig(),
 		createTestHopConfigProvider(),
 	)
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
 	sig := createTestSignature()
 
@@ -224,7 +224,7 @@ func isTestHostAvailable() bool {
 	if err != nil {
 		return false
 	}
-	conn.Close()
+	_ = conn.Close()
 	return true
 }
 
@@ -233,18 +233,18 @@ func createTempDB() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	f.Close()
+	_ = f.Close()
 	return f.Name(), nil
 }
 
 func createForwardViaService(b *testing.B, svc *service.ForwardService, listenAddr, serviceHost, serviceAddr string) {
 	forward := &db.Forward{
-		Type:         "local_listen_to_remote",
-		ListenHost:   "local",
-		ListenAddr:   listenAddr,
-		ServiceHost:  serviceHost,
-		ServiceAddr:  serviceAddr,
-		Description:  "benchmark forward",
+		Type:        "local_listen_to_remote",
+		ListenHost:  "local",
+		ListenAddr:  listenAddr,
+		ServiceHost: serviceHost,
+		ServiceAddr: serviceAddr,
+		Description: "benchmark forward",
 	}
 
 	if err := svc.CreateForward(forward); err != nil {
@@ -270,11 +270,11 @@ func createTestHopConfigProvider() connection.HopConfigProvider {
 
 		// Build hop config
 		hop := &tunnel.HopConfig{
-			Host:           testHost,
-			HostName:       hostConfig.HostName,
-			Port:           hostConfig.Port,
-			User:           hostConfig.User,
-			IdentityFile:   hostConfig.IdentityFile,
+			Host:            testHost,
+			HostName:        hostConfig.HostName,
+			Port:            hostConfig.Port,
+			User:            hostConfig.User,
+			IdentityFile:    hostConfig.IdentityFile,
 			CertificateFile: hostConfig.CertificateFile,
 		}
 

@@ -133,16 +133,16 @@ func TestRemoteListenToRemote_NilPool(t *testing.T) {
 func TestRemoteListenToRemote_buildListenSignature(t *testing.T) {
 	hops := []*tunnel.HopConfig{
 		{
-			Host:    "jump1",
-			User:    "user1",
+			Host:     "jump1",
+			User:     "user1",
 			HostName: "jump1.example.com",
-			Port:    22,
+			Port:     22,
 		},
 		{
-			Host:    "vmr.u24",
-			User:    "user2",
+			Host:     "vmr.u24",
+			User:     "user2",
 			HostName: "vmr.example.com",
-			Port:    22,
+			Port:     22,
 		},
 	}
 
@@ -173,16 +173,16 @@ func TestRemoteListenToRemote_buildListenSignature(t *testing.T) {
 func TestRemoteListenToRemote_buildServiceSignature(t *testing.T) {
 	hops := []*tunnel.HopConfig{
 		{
-			Host:    "jump1",
-			User:    "user1",
+			Host:     "jump1",
+			User:     "user1",
 			HostName: "jump1.example.com",
-			Port:    22,
+			Port:     22,
 		},
 		{
-			Host:    "dc4",
-			User:    "user3",
+			Host:     "dc4",
+			User:     "user3",
 			HostName: "dc4.example.com",
-			Port:    22,
+			Port:     22,
 		},
 	}
 
@@ -238,10 +238,10 @@ func TestRemoteListenToRemote_EmptyHopChain(t *testing.T) {
 func TestRemoteListenToRemote_SingleHop(t *testing.T) {
 	hops := []*tunnel.HopConfig{
 		{
-			Host:    "vmr.u24",
-			User:    "user",
+			Host:     "vmr.u24",
+			User:     "user",
 			HostName: "vmr.example.com",
-			Port:    22,
+			Port:     22,
 		},
 	}
 
@@ -297,7 +297,7 @@ func TestRemoteListenToRemote_WithDatabase(t *testing.T) {
 		Path: ":memory:",
 	})
 	require.NoError(t, err)
-	defer testDB.Close()
+	defer func() { _ = testDB.Close() }()
 
 	fwd := NewRemoteListenToRemote(
 		"127.0.0.1:11434",
@@ -351,19 +351,19 @@ func TestRemoteListenToRemote_NilDatabase(t *testing.T) {
 func TestRemoteListenToRemote_TwoDistinctSignatures(t *testing.T) {
 	sourceHops := []*tunnel.HopConfig{
 		{
-			Host:    "vmr.u24",
-			User:    "user1",
+			Host:     "vmr.u24",
+			User:     "user1",
 			HostName: "vmr.example.com",
-			Port:    22,
+			Port:     22,
 		},
 	}
 
 	targetHops := []*tunnel.HopConfig{
 		{
-			Host:    "dc4",
-			User:    "user2",
+			Host:     "dc4",
+			User:     "user2",
 			HostName: "dc4.example.com",
-			Port:    22,
+			Port:     22,
 		},
 	}
 
@@ -399,22 +399,22 @@ func TestRemoteListenToRemote_TwoDistinctSignatures(t *testing.T) {
 func TestRemoteListenToRemote_MultiHopJumpChain(t *testing.T) {
 	hops := []*tunnel.HopConfig{
 		{
-			Host:    "jump1",
-			User:    "user1",
+			Host:     "jump1",
+			User:     "user1",
 			HostName: "jump1.example.com",
-			Port:    22,
+			Port:     22,
 		},
 		{
-			Host:    "jump2",
-			User:    "user2",
+			Host:     "jump2",
+			User:     "user2",
 			HostName: "jump2.example.com",
-			Port:    22,
+			Port:     22,
 		},
 		{
-			Host:    "vmr.u24",
-			User:    "user3",
+			Host:     "vmr.u24",
+			User:     "user3",
 			HostName: "vmr.example.com",
-			Port:    22,
+			Port:     22,
 		},
 	}
 

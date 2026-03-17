@@ -28,7 +28,7 @@ func TestHealthChecker_Monitor(t *testing.T) {
 		Timeout:  1 * time.Second,
 	}
 	hc := NewHealthChecker(config)
-	defer hc.Close()
+	defer func() { _ = hc.Close() }()
 
 	sig := ConnectionSignature{Username: "user", Hostname: "host", Port: 22}
 	conn := NewPooledConnection(nil, sig)
@@ -122,7 +122,7 @@ func TestHealthChecker_CheckLoop(t *testing.T) {
 		Timeout:  1 * time.Second,
 	}
 	hc := NewHealthChecker(config)
-	defer hc.Close()
+	defer func() { _ = hc.Close() }()
 
 	sig := ConnectionSignature{Username: "user", Hostname: "host", Port: 22}
 	conn := NewPooledConnection(nil, sig)
@@ -148,7 +148,7 @@ func TestHealthChecker_IdleConnectionNotChecked(t *testing.T) {
 		Timeout:  1 * time.Second,
 	}
 	hc := NewHealthChecker(config)
-	defer hc.Close()
+	defer func() { _ = hc.Close() }()
 
 	sig := ConnectionSignature{Username: "user", Hostname: "host", Port: 22}
 	conn := NewPooledConnection(nil, sig)

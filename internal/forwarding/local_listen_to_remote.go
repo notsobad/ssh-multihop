@@ -297,7 +297,7 @@ func (lf *LocalListenToRemote) handleConnection(localConn net.Conn) {
 
 	// Create MultiplexedForward to use connection pool
 	mf := connection.NewMultiplexedForward(lf.pool, sig, lf.forwardID)
-	defer mf.Close() // Release connection back to pool when done
+	defer func() { _ = mf.Close() }() // Release connection back to pool when done
 
 	// Create SSH channel to target service
 	remoteConn, err := mf.NewChannel(lf.targetAddr)

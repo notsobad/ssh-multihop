@@ -18,7 +18,7 @@ import (
 // 3. Resolves ProxyJump chain
 // 4. Builds complete hop configuration
 //
-// Returns the hop chain including a dummy "local" hop at the beginning.
+// Returns the hop chain (excluding "local" - only remote hops).
 func BuildHopChainFromSSHConfig(targetHost string) ([]*tunnel.HopConfig, error) {
 	// Get SSH config path
 	homeDir, err := util.UserHomeDir()
@@ -40,16 +40,9 @@ func BuildHopChainFromSSHConfig(targetHost string) ([]*tunnel.HopConfig, error) 
 		return nil, fmt.Errorf("failed to resolve ProxyJump chain: %w", err)
 	}
 
-	// Prepend dummy "local" hop (V1's connection manager skips first hop)
-	fullChain := make([]*tunnel.HopConfig, 0, len(chain)+1)
-	fullChain = append(fullChain, &tunnel.HopConfig{
-		Host:     "local",
-		HostName: "localhost",
-		Port:     0,
-	})
-	fullChain = append(fullChain, chain...)
-
-	return fullChain, nil
+	// Return the chain directly without dummy "local" hop
+	// The connection pool's establisher connects to all hops in the chain
+	return chain, nil
 }
 
 // resolveProxyJumpChain recursively resolves ProxyJump configuration

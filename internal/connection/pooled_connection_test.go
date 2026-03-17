@@ -120,13 +120,13 @@ func TestPooledConnection_IsActive(t *testing.T) {
 	assert.True(t, pc.IsActive())
 
 	// Still active with references
-	pc.Acquire()
+	_ = pc.Acquire()
 	assert.True(t, pc.IsActive())
-	pc.Release()
+	_ = pc.Release()
 	assert.True(t, pc.IsActive())
 
 	// Idle but still active (not closed)
-	pc.Release()
+	_ = pc.Release()
 	assert.Equal(t, StatusIdle, pc.GetStatus())
 	assert.True(t, pc.IsActive(), "Idle connections should still be considered active")
 
@@ -178,13 +178,13 @@ func TestPooledConnection_LastUsedAt(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 
 	// Acquire should update LastUsedAt
-	pc.Acquire()
+	_ = pc.Acquire()
 	newTime := pc.GetLastUsedAt()
 	assert.True(t, newTime.After(initialTime), "LastUsedAt should be updated")
 
 	// Release should also update LastUsedAt
 	time.Sleep(10 * time.Millisecond)
-	pc.Release()
+	_ = pc.Release()
 	finalTime := pc.GetLastUsedAt()
 	assert.True(t, finalTime.After(newTime), "LastUsedAt should be updated on release")
 }

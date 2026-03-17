@@ -28,7 +28,7 @@ func TestConnectionManager_New(t *testing.T) {
 func TestConnectionManager_AcquireSameSignature(t *testing.T) {
 	config := DefaultConfig()
 	cm := NewConnectionManager(config, nil)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	sig := ConnectionSignature{
 		Username:  "user",
@@ -48,7 +48,7 @@ func TestConnectionManager_AcquireSameSignature(t *testing.T) {
 func TestConnectionManager_Release(t *testing.T) {
 	config := DefaultConfig()
 	cm := NewConnectionManager(config, nil)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	// Create a manual pooled connection for testing
 	sig := ConnectionSignature{Username: "user", Hostname: "host", Port: 22}
@@ -95,7 +95,7 @@ func TestConnectionManager_Close(t *testing.T) {
 func TestConnectionManager_Stats(t *testing.T) {
 	config := DefaultConfig()
 	cm := NewConnectionManager(config, nil)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	// Initially empty
 	stats := cm.Stats()
@@ -109,10 +109,10 @@ func TestConnectionManager_Stats(t *testing.T) {
 	sig2 := ConnectionSignature{Username: "user2", Hostname: "host2", Port: 22}
 	sig3 := ConnectionSignature{Username: "user3", Hostname: "host3", Port: 22}
 
-	conn1 := NewPooledConnection(nil, sig1)      // Active, refCount=1
-	conn2 := NewPooledConnection(nil, sig2)      // Active, refCount=1
-	conn3 := NewPooledConnection(nil, sig3)      // Active, refCount=1
-	_ = conn2.Release()                          // Idle
+	conn1 := NewPooledConnection(nil, sig1) // Active, refCount=1
+	conn2 := NewPooledConnection(nil, sig2) // Active, refCount=1
+	conn3 := NewPooledConnection(nil, sig3) // Active, refCount=1
+	_ = conn2.Release()                     // Idle
 
 	cm.mu.Lock()
 	cm.pools[sig1.Hash()] = conn1
@@ -140,7 +140,7 @@ func TestPoolConfig_DefaultConfig(t *testing.T) {
 func TestConnectionManager_Concurrency(t *testing.T) {
 	config := DefaultConfig()
 	cm := NewConnectionManager(config, nil)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	sig := ConnectionSignature{Username: "user", Hostname: "host", Port: 22}
 
@@ -180,7 +180,7 @@ func TestConnectionManager_Concurrency(t *testing.T) {
 func TestConnectionManager_MultipleSignatures(t *testing.T) {
 	config := DefaultConfig()
 	cm := NewConnectionManager(config, nil)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	sig1 := ConnectionSignature{Username: "user1", Hostname: "host1", Port: 22}
 	sig2 := ConnectionSignature{Username: "user2", Hostname: "host2", Port: 22}
@@ -240,7 +240,7 @@ func TestConnectionManager_AcquireCreatesNew(t *testing.T) {
 	config := DefaultConfig()
 	provider := mockHopConfigProvider(t)
 	cm := NewConnectionManager(config, provider)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	sig := ConnectionSignature{
 		Username:  "user",
@@ -262,7 +262,7 @@ func TestConnectionManager_AcquireCreatesNew(t *testing.T) {
 func TestConnectionManager_AcquireReusesExisting(t *testing.T) {
 	config := DefaultConfig()
 	cm := NewConnectionManager(config, nil)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	sig := ConnectionSignature{
 		Username:  "user",
@@ -296,7 +296,7 @@ func TestConnectionManager_Singleflight(t *testing.T) {
 	config := DefaultConfig()
 	provider := mockHopConfigProvider(t)
 	cm := NewConnectionManager(config, provider)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	sig := ConnectionSignature{
 		Username:  "user",
@@ -343,7 +343,7 @@ func TestConnectionManager_ReleaseWithLingering(t *testing.T) {
 		DialTimeout:        30 * time.Second,
 	}
 	cm := NewConnectionManager(config, nil)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	sig := ConnectionSignature{
 		Username:  "user",
@@ -396,7 +396,7 @@ func TestConnectionManager_AcquireDuringLingering(t *testing.T) {
 		DialTimeout:        30 * time.Second,
 	}
 	cm := NewConnectionManager(config, nil)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	sig := ConnectionSignature{
 		Username:  "user",
@@ -460,7 +460,7 @@ func TestConnectionManager_LingerWithMultipleReferences(t *testing.T) {
 		DialTimeout:        30 * time.Second,
 	}
 	cm := NewConnectionManager(config, nil)
-	defer cm.Close()
+	defer func() { _ = cm.Close() }()
 
 	sig := ConnectionSignature{
 		Username:  "user",

@@ -7,10 +7,6 @@ import (
 	"math/rand"
 	"net"
 	"time"
-
-	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
-	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
-	"golang.org/x/crypto/ssh"
 )
 
 // CleanupFunc is a function that cleans up resources
@@ -24,40 +20,6 @@ func RandomHealthCheckInterval() time.Duration {
 	maxSeconds := 30
 	randomSeconds := minSeconds + rand.Intn(maxSeconds-minSeconds+1)
 	return time.Duration(randomSeconds) * time.Second
-}
-
-// establishSSHConnection establishes SSH connections through a hop chain
-//
-// This is a common utility used by all Forward types to establish
-// the SSH client needed for port forwarding.
-//
-// Returns the final SSH client in the chain and a cleanup function.
-//
-// The passphraseSocket parameter is used for retrieving SSH key passphrases.
-// It accepts interface{} to avoid circular import, but expects *connection.PassphraseSocket.
-func establishSSHConnection(hopChain []*tunnel.HopConfig, passphraseSocket interface{}) (*ssh.Client, CleanupFunc, error) {
-	// Type assert to *connection.PassphraseSocket
-	var ps *connection.PassphraseSocket
-	if passphraseSocket != nil {
-		var ok bool
-		ps, ok = passphraseSocket.(*connection.PassphraseSocket)
-		if !ok {
-			return nil, nil, fmt.Errorf("invalid passphrase socket type")
-		}
-	}
-
-	// Use simplified connection establishment (no ManagedSSHClient abstraction)
-	client, cleanup, err := connection.EstablishSSHChain(hopChain, ps)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	// Wrap connection.CleanupFunc to forwarding.CleanupFunc
-	wrappedCleanup := func() {
-		cleanup()
-	}
-
-	return client, wrappedCleanup, nil
 }
 
 // acceptConnections accepts incoming connections on a listener

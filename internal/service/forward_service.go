@@ -620,10 +620,10 @@ func (s *ForwardService) GetPoolStats() (map[string]interface{}, error) {
 	stats := s.pool.Stats()
 
 	return map[string]interface{}{
-		"total_connections":   stats.TotalConnections,
-		"active_connections":  stats.ActiveConnections,
-		"idle_connections":    stats.IdleConnections,
-		"closed_connections":  stats.ClosedConnections,
+		"total_connections":  stats.TotalConnections,
+		"active_connections": stats.ActiveConnections,
+		"idle_connections":   stats.IdleConnections,
+		"closed_connections": stats.ClosedConnections,
 	}, nil
 }
 
