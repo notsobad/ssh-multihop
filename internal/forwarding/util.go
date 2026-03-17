@@ -6,7 +6,6 @@ import (
 	"io"
 	"math/rand"
 	"net"
-	"sync"
 	"time"
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
@@ -61,43 +60,32 @@ func establishSSHConnection(hopChain []*tunnel.HopConfig) (*ssh.Client, CleanupF
 //
 // This is a common utility for all Forward types to perform data forwarding.
 //
-// Returns when both copy operations are complete or an error occurs.
+// When either copy direction completes (success, error, or EOF), both connections
+// are closed and the function returns immediately. This prevents hangs on
+// half-close scenarios where one side closes but the other doesn't detect it.
 func bidirectionalCopy(conn1, conn2 net.Conn) error {
-	var wg sync.WaitGroup
+	defer func() { _ = conn1.Close() }()
+	defer func() { _ = conn2.Close() }()
+
 	errCh := make(chan error, 2)
 
 	// Copy conn1 -> conn2
-	wg.Add(1)
 	go func() {
-		defer wg.Done()
 		_, err := io.Copy(conn2, conn1)
-		if err != nil {
-			errCh <- err
-		}
+		_ = conn2.Close() // Explicitly close on completion
+		errCh <- err
 	}()
 
 	// Copy conn2 -> conn1
-	wg.Add(1)
 	go func() {
-		defer wg.Done()
 		_, err := io.Copy(conn1, conn2)
-		if err != nil {
-			errCh <- err
-		}
+		_ = conn1.Close() // Explicitly close on completion
+		errCh <- err
 	}()
 
-	// Wait for both copies to complete
-	wg.Wait()
-	close(errCh)
-
-	// Return first error if any
-	for err := range errCh {
-		if err != nil && err != io.EOF {
-			return err
-		}
-	}
-
-	return nil
+	// Wait for first direction to complete
+	// The deferred Close() calls ensure cleanup happens
+	return <-errCh
 }
 
 // waitForHealthCheck waits for a forward to become healthy

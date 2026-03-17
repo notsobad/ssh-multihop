@@ -1,6 +1,8 @@
 package forwarding
 
 import (
+	"io"
+	"net"
 	"testing"
 	"time"
 )
@@ -45,4 +47,33 @@ func TestRandomHealthCheckIntervalDistribution(t *testing.T) {
 	}
 
 	t.Logf("Found %d unique values out of 1000 samples", len(uniqueValues))
+}
+
+// TestBidirectionalCopyHandlesHalfClose verifies that bidirectionalCopy doesn't hang
+// when one side closes (half-close scenario)
+func TestBidirectionalCopyHandlesHalfClose(t *testing.T) {
+	// Create two connected pipes
+	server, client := net.Pipe()
+	defer func() { _ = server.Close() }()
+	defer func() { _ = client.Close() }()
+
+	// Start bidirectional copy
+	errCh := make(chan error, 2)
+	go func() {
+		errCh <- bidirectionalCopy(server, client)
+	}()
+
+	// Close one side after a short delay
+	time.Sleep(100 * time.Millisecond)
+	_ = client.Close()
+
+	// Should return quickly, not hang
+	select {
+	case err := <-errCh:
+		if err != nil && err != io.EOF {
+			t.Logf("Copy ended with: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("bidirectionalCopy hung on half-close")
+	}
 }
