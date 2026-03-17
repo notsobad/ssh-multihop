@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,7 +40,10 @@ func TestLocalListenToRemote_BasicLifecycle(t *testing.T) {
 		},
 	}
 
-	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, pool, hopChain)
 
 	// Test initial status
 	assert.Equal(t, StatusStopped, lf.Status())
@@ -94,7 +98,10 @@ func TestLocalListenToRemote_StatusTransitions(t *testing.T) {
 		},
 	}
 
-	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, pool, hopChain)
 
 	// Initial state: Stopped
 	assert.Equal(t, StatusStopped, lf.Status())
@@ -127,11 +134,15 @@ func TestLocalListenToRemote_String(t *testing.T) {
 		}
 	}()
 
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
 	lf := NewLocalListenToRemote(
 		"127.0.0.1:8888",
 		"192.168.1.100:9999",
 		"test-id",
 		testDB,
+		pool,
 		[]*tunnel.HopConfig{},
 	)
 
@@ -151,11 +162,15 @@ func TestLocalListenToRemote_Type(t *testing.T) {
 		}
 	}()
 
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
 	lf := NewLocalListenToRemote(
 		"127.0.0.1:8888",
 		"192.168.1.100:9999",
 		"test-id",
 		testDB,
+		pool,
 		[]*tunnel.HopConfig{},
 	)
 
@@ -172,11 +187,15 @@ func TestLocalListenToRemote_HealthCheckWhenStopped(t *testing.T) {
 		}
 	}()
 
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
 	lf := NewLocalListenToRemote(
 		"127.0.0.1:8888",
 		"192.168.1.100:9999",
 		"test-id",
 		testDB,
+		pool,
 		[]*tunnel.HopConfig{},
 	)
 
@@ -211,7 +230,10 @@ func TestLocalListenToRemote_ConcurrentStop(t *testing.T) {
 		},
 	}
 
-	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, pool, hopChain)
 
 	// Start (will fail)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -271,7 +293,10 @@ func TestLocalListenToRemote_DatabaseStatusUpdate(t *testing.T) {
 		},
 	}
 
-	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, pool, hopChain)
 
 	// Start (will fail and update database)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -303,8 +328,11 @@ func TestLocalListenToRemote_NilDatabase(t *testing.T) {
 	require.NoError(t, err)
 	bindAddr := fmt.Sprintf("127.0.0.1:%d", port)
 
-	// Create forward with nil database
-	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-nil-db", nil, []*tunnel.HopConfig{
+	// Create forward with nil database and nil pool
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-nil-db", nil, pool, []*tunnel.HopConfig{
 		{
 			Host:         "testhost",
 			HostName:     "invalid.example.com",
@@ -343,7 +371,10 @@ func TestLocalListenToRemote_EmptyHopChain(t *testing.T) {
 	}()
 
 	// Create forward with empty hop chain
-	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-empty-hop", testDB, []*tunnel.HopConfig{})
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-empty-hop", testDB, pool, []*tunnel.HopConfig{})
 
 	// Start should fail (no SSH config)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -385,7 +416,10 @@ func TestLocalListenToRemote_CleanupOnFailedStart(t *testing.T) {
 		},
 	}
 
-	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, pool, hopChain)
 
 	// Attempt to start (will fail during SSH connection)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -407,7 +441,10 @@ func TestLocalListenToRemote_CleanupOnFailedStart(t *testing.T) {
 
 	// Test that we can immediately reuse the port (proves listener was cleaned up)
 	// Create a new forward on the same port
-	lf2 := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-cleanup-reuse-port", testDB, hopChain)
+	pool2 := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool2.Close()
+
+	lf2 := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-cleanup-reuse-port", testDB, pool2, hopChain)
 
 	// This should not fail with "address already in use"
 	// It will fail for SSH connection, but not for port conflict
@@ -455,7 +492,10 @@ func TestLocalListenToRemote_StopIdempotent(t *testing.T) {
 		},
 	}
 
-	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, hopChain)
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool.Close()
+
+	lf := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", forwardID, testDB, pool, hopChain)
 
 	// Start (will fail)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -477,7 +517,10 @@ func TestLocalListenToRemote_StopIdempotent(t *testing.T) {
 	}
 
 	// Verify no goroutines are leaked by checking we can create a new forward on same port
-	lf2 := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-idempotent-reuse", testDB, hopChain)
+	pool2 := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+	defer pool2.Close()
+
+	lf2 := NewLocalListenToRemote(bindAddr, "127.0.0.1:9999", "test-idempotent-reuse", testDB, pool2, hopChain)
 
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel2()

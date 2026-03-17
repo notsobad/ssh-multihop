@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 	"go.uber.org/zap"
 )
@@ -34,6 +35,9 @@ type InlineForwardOrchestrator struct {
 	// Composed forwards
 	localFwd  *LocalListenToRemote // UDS → service
 	remoteFwd *RemoteListenToLocal // expose address → UDS
+
+	// Connection pool for composed forwards
+	pool *connection.ConnectionManager
 
 	// UDS bridge
 	udsPath string // Path to Unix Domain Socket
@@ -64,6 +68,12 @@ func NewInlineForwardOrchestrator(serviceHost string, servicePort int, serviceHo
 	udsPath := filepath.Join(os.TempDir(), fmt.Sprintf("inline-forward-%s-%d-%s-%d.sock",
 		serviceHost, servicePort, exposeHost, exposePort))
 
+	// Create connection pool for composed forwards
+	// Note: Inline orchestrator doesn't use database or HopConfigProvider,
+	// so the pool won't be able to create new connections. This is OK for
+	// testing scenarios where connections are manually managed.
+	pool := connection.NewConnectionManager(connection.DefaultConfig(), nil)
+
 	return &InlineForwardOrchestrator{
 		serviceHost: serviceHost,
 		servicePort: servicePort,
@@ -72,6 +82,7 @@ func NewInlineForwardOrchestrator(serviceHost string, servicePort int, serviceHo
 		serviceHop:  serviceHop,
 		exposeHop:   exposeHop,
 		udsPath:     udsPath,
+		pool:        pool,
 		status:      StatusStopped,
 	}
 }
@@ -131,6 +142,7 @@ func (ifo *InlineForwardOrchestrator) Start(ctx context.Context) error {
 		serviceAddr, // Use full address string
 		"",          // No forwardID for inline orchestrator
 		nil,         // No database for inline orchestrator
+		ifo.pool,    // Connection pool
 		ifo.serviceHop,
 	)
 
@@ -218,6 +230,11 @@ func (ifo *InlineForwardOrchestrator) Stop() error {
 
 	// Wait for all goroutines
 	ifo.wg.Wait()
+
+	// Close connection pool
+	if ifo.pool != nil {
+		ifo.pool.Close()
+	}
 
 	return nil
 }
