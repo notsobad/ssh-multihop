@@ -42,6 +42,9 @@ type ForwardService struct {
 	// Pending starts tracking (prevents duplicate starts during slow SSH handshake)
 	pendingStarts map[string]bool // Track forward IDs currently being started
 	pendingMu     sync.Mutex      // Protect pendingStarts map
+
+	// Passphrase socket for SSH key passphrase retrieval
+	passphraseSocket interface{} // *connection.PassphraseSocket
 }
 
 // ForwardWrapper wraps different forward implementations
@@ -558,6 +561,13 @@ func (s *ForwardService) ListStatuses() ([]db.ForwardStatus, error) {
 	return s.db.ListStatuses()
 }
 
+// SetPassphraseSocket sets the passphrase socket for retrieving SSH key passphrases
+func (s *ForwardService) SetPassphraseSocket(ps interface{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.passphraseSocket = ps
+}
+
 // startForward starts a single forward
 func (s *ForwardService) startForward(fwd *db.Forward) error {
 	zap.L().Debug("Starting forward",
@@ -610,6 +620,10 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 			s.db,
 			serviceHops,
 		)
+		// Set passphrase socket if available
+		if s.passphraseSocket != nil {
+			localFwd.SetPassphraseSocket(s.passphraseSocket)
+		}
 		forwardImpl = localFwd
 		wrapper = ForwardWrapper{
 			Type:                db.LocalListenToRemote,
@@ -624,6 +638,10 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 			s.db,
 			listenHops,
 		)
+		// Set passphrase socket if available
+		if s.passphraseSocket != nil {
+			remoteFwd.SetPassphraseSocket(s.passphraseSocket)
+		}
 		forwardImpl = remoteFwd
 		wrapper = ForwardWrapper{
 			Type:                db.RemoteListenToLocal,
@@ -644,6 +662,10 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 			s.db,
 			fwd.MaxConns,
 		)
+		// Set passphrase socket if available
+		if s.passphraseSocket != nil {
+			relayFwd.SetPassphraseSocket(s.passphraseSocket)
+		}
 		forwardImpl = relayFwd
 		wrapper = ForwardWrapper{
 			Type:                 db.RemoteListenToRemote,

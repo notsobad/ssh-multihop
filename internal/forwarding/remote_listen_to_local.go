@@ -45,11 +45,12 @@ type RemoteListenToLocal struct {
 	cleanupOnce sync.Once // Ensure resources are only cleaned up once
 
 	// Connection management
-	hopChain    []*tunnel.HopConfig
-	connCleanup CleanupFunc
-	sshClient   *ssh.Client
-	activeConns map[net.Conn]struct{} // Track active connections for clean shutdown
-	connMu      sync.RWMutex          // Protects activeConns
+	hopChain         []*tunnel.HopConfig
+	connCleanup      CleanupFunc
+	sshClient        *ssh.Client
+	activeConns      map[net.Conn]struct{} // Track active connections for clean shutdown
+	connMu           sync.RWMutex          // Protects activeConns
+	passphraseSocket interface{}           // For SSH key passphrase retrieval
 
 	// UDS support - when set, dial UDS instead of TCP
 	udsPath string
@@ -157,7 +158,7 @@ func (rf *RemoteListenToLocal) Start(ctx context.Context) error {
 		zap.String("remote_bind", rf.remoteBindAddr),
 		zap.String("local", fmt.Sprintf("%s:%d", rf.localHost, rf.localPort)))
 
-	sshClient, connCleanup, err := establishSSHConnection(rf.hopChain)
+	sshClient, connCleanup, err := establishSSHConnection(rf.hopChain, rf.passphraseSocket)
 	if err != nil {
 		zap.L().Error("SSH connection failed",
 			zap.String("forward", rf.String()),
@@ -372,9 +373,17 @@ func (rf *RemoteListenToLocal) handleConnection(remoteConn net.Conn) {
 
 	// Start forwarding using utility
 	if err := bidirectionalCopy(remoteConn, localConn); err != nil {
-		zap.L().Info("Forwarding stopped",
-			zap.String("forward", rf.String()),
-			zap.String("error", err.Error()))
+		if isNormalCloseError(err) {
+			// Normal connection close (client disconnect, EOF, etc.) - debug level
+			zap.L().Debug("Forwarding stopped",
+				zap.String("forward", rf.String()),
+				zap.String("error", err.Error()))
+		} else {
+			// Abnormal error (timeout, network unreachable, etc.) - info level
+			zap.L().Info("Forwarding stopped",
+				zap.String("forward", rf.String()),
+				zap.String("error", err.Error()))
+		}
 	} else {
 		zap.L().Debug("Forwarding completed successfully",
 			zap.String("forward", rf.String()))
@@ -539,3 +548,8 @@ func (rf *RemoteListenToLocal) startHealthMonitoring(ctx context.Context) {
 
 // Removed: attemptRepair, reconnect, and calculateBackoff methods
 // Rebuild logic is now handled by ForwardService
+
+// SetPassphraseSocket sets the passphrase socket for retrieving SSH key passphrases
+func (rf *RemoteListenToLocal) SetPassphraseSocket(ps interface{}) {
+	rf.passphraseSocket = ps
+}

@@ -41,11 +41,12 @@ type LocalListenToRemote struct {
 	cleanupOnce sync.Once // Ensure resources are only cleaned up once
 
 	// Connection management
-	hopChain    []*tunnel.HopConfig
-	connCleanup CleanupFunc
-	sshClient   *ssh.Client
-	activeConns map[net.Conn]struct{} // Track active connections for clean shutdown
-	connMu      sync.RWMutex          // Protects activeConns
+	hopChain         []*tunnel.HopConfig
+	connCleanup      CleanupFunc
+	sshClient        *ssh.Client
+	activeConns      map[net.Conn]struct{} // Track active connections for clean shutdown
+	connMu           sync.RWMutex          // Protects activeConns
+	passphraseSocket interface{}           // For SSH key passphrase retrieval
 
 	// Health monitoring
 	healthCheckInterval time.Duration
@@ -144,7 +145,7 @@ func (lf *LocalListenToRemote) Start(ctx context.Context) error {
 		zap.String("bind", lf.bindAddr),
 		zap.String("target", lf.targetAddr))
 
-	sshClient, connCleanup, err := establishSSHConnection(lf.hopChain)
+	sshClient, connCleanup, err := establishSSHConnection(lf.hopChain, lf.passphraseSocket)
 	if err != nil {
 		zap.L().Error("SSH connection failed",
 			zap.String("forward", lf.String()),
@@ -341,8 +342,16 @@ func (lf *LocalListenToRemote) handleConnection(localConn net.Conn) {
 
 	// Start forwarding using utility
 	if err := bidirectionalCopy(localConn, remoteConn); err != nil {
-		zap.L().Debug("Forwarding stopped",
-			zap.String("error", err.Error()))
+		if isNormalCloseError(err) {
+			// Normal connection close - debug level
+			zap.L().Debug("Forwarding stopped",
+				zap.String("error", err.Error()))
+		} else {
+			// Abnormal error - info level
+			zap.L().Info("Forwarding stopped",
+				zap.String("forward", lf.String()),
+				zap.String("error", err.Error()))
+		}
 	}
 }
 
@@ -499,3 +508,8 @@ func (lf *LocalListenToRemote) startHealthMonitoring(ctx context.Context) {
 
 // Removed: attemptRepair and reconnect methods
 // Rebuild logic is now handled by ForwardService
+
+// SetPassphraseSocket sets the passphrase socket for retrieving SSH key passphrases
+func (lf *LocalListenToRemote) SetPassphraseSocket(ps interface{}) {
+	lf.passphraseSocket = ps
+}

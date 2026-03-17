@@ -32,9 +32,22 @@ func RandomHealthCheckInterval() time.Duration {
 // the SSH client needed for port forwarding.
 //
 // Returns the final SSH client in the chain and a cleanup function.
-func establishSSHConnection(hopChain []*tunnel.HopConfig) (*ssh.Client, CleanupFunc, error) {
+//
+// The passphraseSocket parameter is used for retrieving SSH key passphrases.
+// It accepts interface{} to avoid circular import, but expects *connection.PassphraseSocket.
+func establishSSHConnection(hopChain []*tunnel.HopConfig, passphraseSocket interface{}) (*ssh.Client, CleanupFunc, error) {
+	// Type assert to *connection.PassphraseSocket
+	var ps *connection.PassphraseSocket
+	if passphraseSocket != nil {
+		var ok bool
+		ps, ok = passphraseSocket.(*connection.PassphraseSocket)
+		if !ok {
+			return nil, nil, fmt.Errorf("invalid passphrase socket type")
+		}
+	}
+
 	// Use simplified connection establishment (no ManagedSSHClient abstraction)
-	client, cleanup, err := connection.EstablishSSHChain(hopChain)
+	client, cleanup, err := connection.EstablishSSHChain(hopChain, ps)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -120,4 +133,48 @@ func waitForHealthCheck(ctx context.Context, forward Forward, timeout time.Durat
 			}
 		}
 	}
+}
+
+// isNormalCloseError checks if an error represents a normal connection closure.
+// Returns true for EOF, closed network connections, and broken pipe errors
+// which indicate the client or server closed the connection normally.
+func isNormalCloseError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	errStr := err.Error()
+	normalClosePatterns := []string{
+		"use of closed network connection",
+		"broken pipe",
+		"connection reset by peer",
+	}
+
+	// Check for EOF
+	if err == io.EOF {
+		return true
+	}
+
+	// Check for common normal close patterns
+	for _, pattern := range normalClosePatterns {
+		if contains(errStr, pattern) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// contains checks if a string contains a substring (case-sensitive)
+func contains(s, substr string) bool {
+	return len(s) >= len(substr) && (s == substr || len(s) > len(substr) && containsHelper(s, substr))
+}
+
+func containsHelper(s, substr string) bool {
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if s[i:i+len(substr)] == substr {
+			return true
+		}
+	}
+	return false
 }

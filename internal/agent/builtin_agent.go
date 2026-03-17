@@ -225,7 +225,7 @@ func CheckExternalAgent() (string, int, error) {
 		return "", 0, nil
 	}
 
-	zap.L().Info("Auto-detected SSH agent from SSH_AUTH_SOCK",
+	zap.L().Debug("Auto-detected SSH agent from SSH_AUTH_SOCK",
 		zap.String("socket", socketPath),
 		zap.Int("keys_available", len(signers)))
 

@@ -3,7 +3,6 @@ package forwarding
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"sync"
 	"time"
@@ -52,13 +51,14 @@ type RemoteListenToRemote struct {
 	cleanupOnce   sync.Once // Ensure resources are only cleaned up once
 
 	// Connection management
-	sourceCleanup CleanupFunc
-	sourceClient  *ssh.Client
-	targetCleanup CleanupFunc
-	targetClient  *ssh.Client
-	listener      net.Listener          // Listener on target host for accepting connections
-	connMap       map[net.Conn]struct{} // Track active connections for clean shutdown
-	connMu        sync.RWMutex          // Protects connMap
+	sourceCleanup    CleanupFunc
+	sourceClient     *ssh.Client
+	targetCleanup    CleanupFunc
+	targetClient     *ssh.Client
+	listener         net.Listener          // Listener on target host for accepting connections
+	connMap          map[net.Conn]struct{} // Track active connections for clean shutdown
+	connMu           sync.RWMutex          // Protects connMap
+	passphraseSocket interface{}           // For SSH key passphrase retrieval
 
 	// Configuration
 	maxConns int
@@ -175,7 +175,7 @@ func (inf *RemoteListenToRemote) Start(ctx context.Context) error {
 	zap.L().Debug("Establishing SSH connections to source for inline forward",
 		zap.String("source", fmt.Sprintf("%s:%d", inf.sourceHost, inf.sourcePort)))
 
-	sourceClient, sourceCleanup, err := establishSSHConnection(inf.sourceHop)
+	sourceClient, sourceCleanup, err := establishSSHConnection(inf.sourceHop, inf.passphraseSocket)
 	if err != nil {
 		zap.L().Error("Source SSH connection failed",
 			zap.String("forward", inf.String()),
@@ -187,7 +187,7 @@ func (inf *RemoteListenToRemote) Start(ctx context.Context) error {
 	zap.L().Debug("Establishing SSH connections to target for inline forward",
 		zap.String("target", fmt.Sprintf("%s:%d", inf.targetHost, inf.targetPort)))
 
-	targetClient, targetCleanup, err := establishSSHConnection(inf.targetHop)
+	targetClient, targetCleanup, err := establishSSHConnection(inf.targetHop, inf.passphraseSocket)
 	if err != nil {
 		sourceCleanup()
 		zap.L().Error("Target SSH connection failed",
@@ -459,8 +459,14 @@ func (inf *RemoteListenToRemote) handleConnection(sourceConn net.Conn) {
 		zap.String("source_remote", sourceConn.RemoteAddr().String()))
 
 	if err := bidirectionalCopy(targetConn, sourceConn); err != nil {
-		if err != io.EOF {
+		if isNormalCloseError(err) {
+			// Normal connection close - debug level
 			zap.L().Debug("Inline forwarding stopped",
+				zap.String("error", err.Error()))
+		} else {
+			// Abnormal error - info level
+			zap.L().Info("Inline forwarding stopped",
+				zap.String("forward", inf.String()),
 				zap.String("error", err.Error()))
 		}
 	}
@@ -572,3 +578,8 @@ func (inf *RemoteListenToRemote) startHealthMonitoring(ctx context.Context) {
 
 // Removed: attemptRepair, reconnect, monitorListenerHealth, and calculateBackoff methods
 // Rebuild logic is now handled by ForwardService
+
+// SetPassphraseSocket sets the passphrase socket for retrieving SSH key passphrases
+func (inf *RemoteListenToRemote) SetPassphraseSocket(ps interface{}) {
+	inf.passphraseSocket = ps
+}

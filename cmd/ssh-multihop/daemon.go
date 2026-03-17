@@ -152,19 +152,28 @@ func runDaemon(c *cli.Context) error {
 		zap.String("api_addr", net.JoinHostPort(host, strconv.Itoa(port))),
 		zap.String("passphrase_socket", passphraseSocketPath))
 
-	// Clean up any orphaned ssh-agent processes from previous crashes
-	if err := agent.CleanupOrphanedAgents(); err != nil {
-		zap.L().Warn("Failed to clean up orphaned SSH agents",
-			zap.Error(err))
-		// Don't fail - just log warning
-	}
+	// Check for existing SSH agent before initializing built-in agent
+	externalSocket, keyCount, err := agent.CheckExternalAgent()
 
-	// Initialize built-in SSH agent early, before any SSH connections
-	// This ensures SSH_AUTH_SOCK is available for all connections
-	if _, err := agent.GetBuiltInAgent(); err != nil {
-		zap.L().Warn("Failed to initialize built-in SSH agent",
-			zap.Error(err))
-		// Continue anyway - might be able to use external agent or keys
+	if err == nil && externalSocket != "" && keyCount > 0 {
+		// Found a working external agent (e.g., GNOME Keyring, ssh-agent)
+		zap.L().Info("Using existing SSH agent",
+			zap.String("socket", externalSocket),
+			zap.Int("keys", keyCount))
+	} else {
+		// No external agent available, initialize built-in agent
+		// Clean up any orphaned ssh-agent processes from previous crashes
+		if err := agent.CleanupOrphanedAgents(); err != nil {
+			zap.L().Warn("Failed to clean up orphaned SSH agents",
+				zap.Error(err))
+		}
+
+		// Initialize built-in SSH agent early, before any SSH connections
+		if _, err := agent.GetBuiltInAgent(); err != nil {
+			zap.L().Warn("Failed to initialize built-in SSH agent",
+				zap.Error(err))
+			// Continue anyway - might be able to use external agent or keys
+		}
 	}
 
 	// Start passphrase socket if configured
@@ -205,6 +214,11 @@ func runDaemon(c *cli.Context) error {
 
 	// Initialize service with root context
 	svc := service.NewWithContext(rootCtx, database)
+
+	// Set passphrase socket if available
+	if passphraseSocket != nil {
+		svc.SetPassphraseSocket(passphraseSocket)
+	}
 
 	// Start service (load and start all forwards)
 	if err := svc.Start(); err != nil {

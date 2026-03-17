@@ -48,7 +48,7 @@ func NewSSHClientConfigBuilder() *SSHClientConfigBuilder {
 	if err != nil {
 		zap.L().Debug("Error checking SSH_AUTH_SOCK", zap.Error(err))
 	} else if socketPath != "" {
-		zap.L().Info("SSH agent from SSH_AUTH_SOCK is available",
+		zap.L().Debug("SSH agent from SSH_AUTH_SOCK is available",
 			zap.String("socket", socketPath),
 			zap.Int("keys", keyCount))
 	} else {

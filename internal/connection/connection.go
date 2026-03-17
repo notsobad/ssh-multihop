@@ -20,7 +20,9 @@ type CleanupFunc func()
 // - No health monitoring, no auto-reconnect, no state management
 //
 // Forward manages its own health checking and rebuild logic.
-func EstablishSSHChain(hopChain []*tunnel.HopConfig) (*ssh.Client, CleanupFunc, error) {
+//
+// The passphraseSocket parameter is used for retrieving SSH key passphrases.
+func EstablishSSHChain(hopChain []*tunnel.HopConfig, passphraseSocket *PassphraseSocket) (*ssh.Client, CleanupFunc, error) {
 	if len(hopChain) == 0 {
 		return nil, nil, fmt.Errorf("empty hop chain")
 	}
@@ -44,7 +46,7 @@ func EstablishSSHChain(hopChain []*tunnel.HopConfig) (*ssh.Client, CleanupFunc, 
 		}
 
 		// Establish connection to this hop
-		client, cleanup, err := establishSingleHop(hop, prevClient)
+		client, cleanup, err := establishSingleHop(hop, prevClient, passphraseSocket)
 		if err != nil {
 			// Cleanup all previous connections on error
 			for j := len(cleanups) - 1; j >= 0; j-- {
@@ -71,9 +73,12 @@ func EstablishSSHChain(hopChain []*tunnel.HopConfig) (*ssh.Client, CleanupFunc, 
 // establishSingleHop establishes a single SSH connection
 // If prevClient is nil, establishes direct connection
 // If prevClient is provided, establishes tunneled connection through it
-func establishSingleHop(hop *tunnel.HopConfig, prevClient *ssh.Client) (*ssh.Client, CleanupFunc, error) {
+func establishSingleHop(hop *tunnel.HopConfig, prevClient *ssh.Client, passphraseSocket *PassphraseSocket) (*ssh.Client, CleanupFunc, error) {
 	// Build SSH config for this hop
 	builder := NewSSHClientConfigBuilder()
+	if passphraseSocket != nil {
+		builder.SetPassphraseSocket(passphraseSocket)
+	}
 	config, err := builder.Build(hop)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to build SSH config: %w", err)
