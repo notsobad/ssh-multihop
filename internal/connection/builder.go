@@ -26,6 +26,7 @@ type SSHClientConfigBuilder struct {
 	sshDir            string // Custom SSH directory for keys and certificates
 	keepaliveInterval time.Duration
 	keepaliveTimeout  time.Duration
+	isDaemon          bool // Running in daemon mode (no TTY)
 }
 
 // sshAgent interface to allow mocking in tests
@@ -37,6 +38,7 @@ type sshAgent interface {
 func NewSSHClientConfigBuilder() *SSHClientConfigBuilder {
 	return &SSHClientConfigBuilder{
 		agentEnabled: true, // Enable ssh-agent by default
+		isDaemon:     util.IsDaemonMode(),
 	}
 }
 
@@ -336,6 +338,15 @@ func (b *SSHClientConfigBuilder) parsePrivateKeyWithPassphrase(keyPath string) (
 		// Key is encrypted, prompt for passphrase
 		zap.L().Debug("SSH key requires passphrase",
 			zap.String("key", keyPath))
+
+		// Skip interactive prompts in daemon mode
+		if b.isDaemon {
+			zap.L().Warn("Cannot prompt for passphrase in daemon mode",
+				zap.String("key", keyPath),
+				zap.String("hint", "Use ssh-agent or unencrypted keys"))
+			return nil, fmt.Errorf("key requires passphrase but running in daemon mode: %s", keyPath)
+		}
+
 		passphrase, err := b.promptForPassphrase(os.Stderr)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get passphrase: %w", err)
