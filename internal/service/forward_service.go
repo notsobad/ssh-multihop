@@ -655,6 +655,8 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 		}
 
 	case db.RemoteListenToRemote:
+		// TODO: Phase 4 - ForwardService needs to create and use a connection pool
+		// For now, pass nil (connection will be created per forward, not pooled)
 		relayFwd := forwarding.NewRemoteListenToRemote(
 			fwd.ListenAddr, // Full listen address (e.g., "127.0.0.1:11434")
 			fwd.ListenHost, // SSH hostname (e.g., "vmr.u24")
@@ -666,6 +668,7 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 			serviceHops,
 			fwd.ID,
 			s.db,
+			nil, // TODO: Pass connection pool in Phase 4
 			fwd.MaxConns,
 		)
 		// Set passphrase socket if available

@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 	"go.uber.org/zap"
-	"golang.org/x/crypto/ssh"
 )
 
 // RemoteListenToRemote implements remote-to-remote bridging without local port
@@ -23,6 +23,7 @@ import (
 // - Only handles connection and health checking
 // - On health check failure: sets database status to error and cleans up resources
 // - No retry/rebuild logic (managed by ForwardService)
+// - Uses connection pool for SSH connection reuse
 type RemoteListenToRemote struct {
 	// Source (first hop) - connections come FROM here
 	sourceAddr string // Full listen address (e.g., "127.0.0.1:11434")
@@ -41,24 +42,21 @@ type RemoteListenToRemote struct {
 	db        *db.Database
 
 	// Internal state
-	status        ForwardStatus
-	statusMu      sync.RWMutex
-	cancelFunc    context.CancelFunc
-	wg            sync.WaitGroup
-	activeConns   sync.WaitGroup
-	connSemaphore chan struct{}
-	ctx           context.Context
-	cleanupOnce   sync.Once // Ensure resources are only cleaned up once
+	status      ForwardStatus
+	statusMu    sync.RWMutex
+	cancelFunc  context.CancelFunc
+	wg          sync.WaitGroup
+	ctx         context.Context
+	cleanupOnce sync.Once // Ensure resources are only cleaned up once
 
-	// Connection management
-	sourceCleanup    CleanupFunc
-	sourceClient     *ssh.Client
-	targetCleanup    CleanupFunc
-	targetClient     *ssh.Client
-	listener         net.Listener          // Listener on target host for accepting connections
-	connMap          map[net.Conn]struct{} // Track active connections for clean shutdown
-	connMu           sync.RWMutex          // Protects connMap
-	passphraseSocket interface{}           // For SSH key passphrase retrieval
+	// Connection management - uses connection pool
+	pool             *connection.ConnectionManager // Connection pool for SSH connections
+	sourcePooledConn *connection.PooledConnection   // Active pooled connection for source (listener)
+	targetPooledConn *connection.PooledConnection   // Active pooled connection for target (service)
+	listener         net.Listener                  // Listener on source host for accepting connections
+	connMap          map[net.Conn]struct{}         // Track active connections for clean shutdown
+	connMu           sync.RWMutex                  // Protects connMap
+	passphraseSocket interface{}                   // For SSH key passphrase retrieval
 
 	// Configuration
 	maxConns int
@@ -81,10 +79,11 @@ type RemoteListenToRemote struct {
 // targetHop: SSH hops to reach target
 // forwardID: unique identifier for database status updates
 // db: database for status updates
+// pool: connection pool for SSH connections
 // maxConns: maximum concurrent connections (0 = unlimited)
 func NewRemoteListenToRemote(sourceAddr, sourceHost string, sourcePort int, sourceHop []*tunnel.HopConfig,
 	targetAddr, targetHost string, targetPort int, targetHop []*tunnel.HopConfig,
-	forwardID string, db *db.Database, maxConns int) *RemoteListenToRemote {
+	forwardID string, db *db.Database, pool *connection.ConnectionManager, maxConns int) *RemoteListenToRemote {
 
 	return &RemoteListenToRemote{
 		sourceAddr:          sourceAddr,
@@ -97,6 +96,7 @@ func NewRemoteListenToRemote(sourceAddr, sourceHost string, sourcePort int, sour
 		targetHop:           targetHop,
 		forwardID:           forwardID,
 		db:                  db,
+		pool:                pool,
 		status:              StatusStopped,
 		maxConns:            maxConns,
 		connMap:             make(map[net.Conn]struct{}),
@@ -171,37 +171,48 @@ func (inf *RemoteListenToRemote) Start(ctx context.Context) error {
 		}
 	}()
 
-	// Establish SSH connections to source
-	zap.L().Debug("Establishing SSH connections to source for inline forward",
-		zap.String("source", fmt.Sprintf("%s:%d", inf.sourceHost, inf.sourcePort)))
-
-	sourceClient, sourceCleanup, err := establishSSHConnection(inf.sourceHop, inf.passphraseSocket)
-	if err != nil {
-		zap.L().Error("Source SSH connection failed",
-			zap.String("forward", inf.String()),
-			zap.Error(err))
-		return fmt.Errorf("failed to establish source SSH connection: %w", err)
+	// Validate connection pool
+	if inf.pool == nil {
+		zap.L().Error("Connection pool is nil",
+			zap.String("forward", inf.String()))
+		return fmt.Errorf("connection pool is nil")
 	}
 
-	// Establish SSH connections to target
-	zap.L().Debug("Establishing SSH connections to target for inline forward",
-		zap.String("target", fmt.Sprintf("%s:%d", inf.targetHost, inf.targetPort)))
+	// Acquire source connection from pool (for listener)
+	zap.L().Debug("Acquiring source connection from pool for inline forward",
+		zap.String("source", fmt.Sprintf("%s:%d", inf.sourceHost, inf.sourcePort)))
 
-	targetClient, targetCleanup, err := establishSSHConnection(inf.targetHop, inf.passphraseSocket)
+	sourceSig := inf.buildListenSignature()
+	sourcePooledConn, err := inf.pool.Acquire(innerCtx, sourceSig, inf.forwardID)
 	if err != nil {
-		sourceCleanup()
-		zap.L().Error("Target SSH connection failed",
+		zap.L().Error("Failed to acquire source connection from pool",
 			zap.String("forward", inf.String()),
 			zap.Error(err))
-		return fmt.Errorf("failed to establish target SSH connection: %w", err)
+		return fmt.Errorf("failed to acquire source connection: %w", err)
+	}
+
+	// Acquire target connection from pool (for service)
+	zap.L().Debug("Acquiring target connection from pool for inline forward",
+		zap.String("target", fmt.Sprintf("%s:%d", inf.targetHost, inf.targetPort)))
+
+	targetSig := inf.buildServiceSignature()
+	targetPooledConn, err := inf.pool.Acquire(innerCtx, targetSig, inf.forwardID)
+	if err != nil {
+		// Release source connection if target acquisition fails
+		_ = inf.pool.Release(sourcePooledConn, inf.forwardID)
+		zap.L().Error("Failed to acquire target connection from pool",
+			zap.String("forward", inf.String()),
+			zap.Error(err))
+		return fmt.Errorf("failed to acquire target connection: %w", err)
 	}
 
 	// Create listener on source host
 	// Listen on sourceAddr (e.g., "127.0.0.1:11434") through SSH connection
-	listener, err := sourceClient.Listen("tcp", inf.sourceAddr)
+	listener, err := sourcePooledConn.Client.Listen("tcp", inf.sourceAddr)
 	if err != nil {
-		sourceCleanup()
-		targetCleanup()
+		// Release both connections if listener creation fails
+		_ = inf.pool.Release(sourcePooledConn, inf.forwardID)
+		_ = inf.pool.Release(targetPooledConn, inf.forwardID)
 		zap.L().Error("Failed to listen on source",
 			zap.String("forward", inf.String()),
 			zap.String("source_listen", inf.sourceAddr),
@@ -210,16 +221,9 @@ func (inf *RemoteListenToRemote) Start(ctx context.Context) error {
 	}
 
 	// Success! Store resources and start forward
-	inf.sourceClient = sourceClient
-	inf.sourceCleanup = sourceCleanup
-	inf.targetClient = targetClient
-	inf.targetCleanup = targetCleanup
+	inf.sourcePooledConn = sourcePooledConn
+	inf.targetPooledConn = targetPooledConn
 	inf.listener = listener
-
-	// Initialize connection semaphore if maxConns > 0
-	if inf.maxConns > 0 {
-		inf.connSemaphore = make(chan struct{}, inf.maxConns)
-	}
 
 	// CRITICAL: Setup deferred cleanup for partially initialized resources
 	// If anything fails after this point (before goroutines start), ensure cleanup
@@ -240,19 +244,29 @@ func (inf *RemoteListenToRemote) Start(ctx context.Context) error {
 					inf.healthCheckTicker.Stop()
 				}
 
-				// Close SSH connections FIRST (will auto-cleanup remote listeners)
-				if inf.sourceCleanup != nil {
-					zap.L().Info("Closing source SSH connection",
+				// Release pooled connections back to pool
+				if inf.sourcePooledConn != nil {
+					zap.L().Info("Releasing source pooled connection",
 						zap.String("forward", inf.String()))
-					inf.sourceCleanup()
+					if err := inf.pool.Release(inf.sourcePooledConn, inf.forwardID); err != nil {
+						zap.L().Error("Failed to release source pooled connection",
+							zap.String("forward", inf.String()),
+							zap.Error(err))
+					}
+					inf.sourcePooledConn = nil
 				}
-				if inf.targetCleanup != nil {
-					zap.L().Debug("Closing target SSH connection",
+				if inf.targetPooledConn != nil {
+					zap.L().Debug("Releasing target pooled connection",
 						zap.String("forward", inf.String()))
-					inf.targetCleanup()
+					if err := inf.pool.Release(inf.targetPooledConn, inf.forwardID); err != nil {
+						zap.L().Error("Failed to release target pooled connection",
+							zap.String("forward", inf.String()),
+							zap.Error(err))
+					}
+					inf.targetPooledConn = nil
 				}
 
-				// Close local listener object (no-op if SSH already closed it)
+				// Close listener object (no-op if SSH already closed it)
 				if inf.listener != nil {
 					_ = inf.listener.Close()
 				}
@@ -332,20 +346,30 @@ func (inf *RemoteListenToRemote) cleanupMonitor(ctx context.Context) {
 				zap.Int("count", activeConnCount))
 		}
 
-		// Step 4: Close SSH connections
+		// Step 4: Release pooled connections back to pool
 		// This is critical for SSH remote listeners!
 		// SSH remote listeners are created on the SSH connection.
 		// Closing the SSH connection will automatically clean up ALL listeners
 		// on that connection, including our remote listener.
-		if inf.sourceCleanup != nil {
-			zap.L().Info("Closing source SSH connection (will auto-cleanup remote listeners)",
+		if inf.sourcePooledConn != nil {
+			zap.L().Info("Releasing source pooled connection (will auto-cleanup remote listeners)",
 				zap.String("forward", inf.String()))
-			inf.sourceCleanup()
+			if err := inf.pool.Release(inf.sourcePooledConn, inf.forwardID); err != nil {
+				zap.L().Error("Failed to release source pooled connection",
+					zap.String("forward", inf.String()),
+					zap.Error(err))
+			}
+			inf.sourcePooledConn = nil
 		}
-		if inf.targetCleanup != nil {
-			zap.L().Debug("Closing target SSH connection",
+		if inf.targetPooledConn != nil {
+			zap.L().Debug("Releasing target pooled connection",
 				zap.String("forward", inf.String()))
-			inf.targetCleanup()
+			if err := inf.pool.Release(inf.targetPooledConn, inf.forwardID); err != nil {
+				zap.L().Error("Failed to release target pooled connection",
+					zap.String("forward", inf.String()),
+					zap.Error(err))
+			}
+			inf.targetPooledConn = nil
 		}
 
 		zap.L().Info("Unified resource cleanup complete",
@@ -402,9 +426,9 @@ func (inf *RemoteListenToRemote) acceptLoop(ctx context.Context) {
 		}
 
 		// Handle connection
-		inf.activeConns.Add(1)
+		inf.wg.Add(1)
 		go func() {
-			defer inf.activeConns.Done()
+			defer inf.wg.Done()
 			inf.handleConnection(conn)
 		}()
 	}
@@ -421,9 +445,9 @@ func (inf *RemoteListenToRemote) handleConnection(sourceConn net.Conn) {
 	zap.L().Debug("Handling inline connection",
 		zap.String("source_remote", sourceConn.RemoteAddr().String()))
 
-	// Dial target via SSH client using targetAddr from config
+	// Create SSH channel to target service using target pooled connection
 	// targetAddr is the full service address (e.g., "127.0.0.1:11434" or "0.0.0.0:11434")
-	targetConn, err := inf.targetClient.Dial("tcp", inf.targetAddr)
+	targetConn, err := inf.targetPooledConn.Client.Dial("tcp", inf.targetAddr)
 	if err != nil {
 		zap.L().Error("Failed to dial target",
 			zap.String("target", inf.targetAddr),
@@ -511,23 +535,23 @@ func (inf *RemoteListenToRemote) HealthCheck() error {
 		return fmt.Errorf("listener is nil")
 	}
 
-	// Check SSH clients exist and are healthy
-	if inf.sourceClient == nil {
-		return fmt.Errorf("source SSH client is nil")
+	// Check pooled connections exist and are healthy
+	if inf.sourcePooledConn == nil {
+		return fmt.Errorf("source pooled connection is nil")
 	}
-	if inf.targetClient == nil {
-		return fmt.Errorf("target SSH client is nil")
+	if inf.targetPooledConn == nil {
+		return fmt.Errorf("target pooled connection is nil")
 	}
 
 	// Send keepalive to check source SSH connection health
 	// Use standard openssh.com keepalive type (not golang.org)
-	_, _, err := inf.sourceClient.SendRequest("keepalive@openssh.com", true, nil)
+	_, _, err := inf.sourcePooledConn.Client.SendRequest("keepalive@openssh.com", true, nil)
 	if err != nil {
 		return fmt.Errorf("source SSH connection check failed: %w", err)
 	}
 
 	// Send keepalive to check target SSH connection health
-	_, _, err = inf.targetClient.SendRequest("keepalive@openssh.com", true, nil)
+	_, _, err = inf.targetPooledConn.Client.SendRequest("keepalive@openssh.com", true, nil)
 	if err != nil {
 		return fmt.Errorf("target SSH connection check failed: %w", err)
 	}
@@ -582,4 +606,52 @@ func (inf *RemoteListenToRemote) startHealthMonitoring(ctx context.Context) {
 // SetPassphraseSocket sets the passphrase socket for retrieving SSH key passphrases
 func (inf *RemoteListenToRemote) SetPassphraseSocket(ps interface{}) {
 	inf.passphraseSocket = ps
+}
+
+// buildListenSignature creates a ConnectionSignature for the listener endpoint (source)
+// The listener is created on the source host, where connections come FROM
+func (inf *RemoteListenToRemote) buildListenSignature() connection.ConnectionSignature {
+	if len(inf.sourceHop) == 0 {
+		return connection.ConnectionSignature{}
+	}
+
+	// Get the final destination hop (last in chain)
+	finalHop := inf.sourceHop[len(inf.sourceHop)-1]
+
+	// Build jump chain from all hops except the last
+	jumpChain := make([]string, 0, len(inf.sourceHop)-1)
+	for i := 0; i < len(inf.sourceHop)-1; i++ {
+		jumpChain = append(jumpChain, inf.sourceHop[i].Host)
+	}
+
+	return connection.ConnectionSignature{
+		Username:  finalHop.User,
+		Hostname:  finalHop.HostName,
+		Port:      finalHop.Port,
+		JumpChain: jumpChain,
+	}
+}
+
+// buildServiceSignature creates a ConnectionSignature for the service endpoint (target)
+// The service runs on the target host, where connections go TO
+func (inf *RemoteListenToRemote) buildServiceSignature() connection.ConnectionSignature {
+	if len(inf.targetHop) == 0 {
+		return connection.ConnectionSignature{}
+	}
+
+	// Get the final destination hop (last in chain)
+	finalHop := inf.targetHop[len(inf.targetHop)-1]
+
+	// Build jump chain from all hops except the last
+	jumpChain := make([]string, 0, len(inf.targetHop)-1)
+	for i := 0; i < len(inf.targetHop)-1; i++ {
+		jumpChain = append(jumpChain, inf.targetHop[i].Host)
+	}
+
+	return connection.ConnectionSignature{
+		Username:  finalHop.User,
+		Hostname:  finalHop.HostName,
+		Port:      finalHop.Port,
+		JumpChain: jumpChain,
+	}
 }
