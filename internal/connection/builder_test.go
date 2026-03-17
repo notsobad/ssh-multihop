@@ -16,9 +16,12 @@ func TestNewSSHClientConfigBuilder(t *testing.T) {
 		t.Error("SSH agent should be enabled by default")
 	}
 
-	// Note: isDaemon will be true in test environment
-	// We don't assert a specific value since it depends on the test environment
-	t.Logf("isDaemon mode = %v", builder.isDaemon)
+	// Verify daemon mode is always enabled
+	// The application only has a daemon command entry point, so we always
+	// treat it as daemon mode (no interactive stdin prompts)
+	if !builder.isDaemon {
+		t.Error("isDaemon should always be true - no interactive prompts allowed")
+	}
 }
 
 func TestBuildConfigWithEncryptedKeyInDaemonMode(t *testing.T) {

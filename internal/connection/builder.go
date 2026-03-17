@@ -37,10 +37,14 @@ type sshAgent interface {
 
 // NewSSHClientConfigBuilder creates a new SSH client config builder.
 // It automatically checks for SSH_AUTH_SOCK and logs available agents.
+//
+// Note: This builder assumes daemon mode (no interactive prompts).
+// The application only has a daemon command entry point, so interactive
+// passphrase prompts via stdin are never appropriate.
 func NewSSHClientConfigBuilder() *SSHClientConfigBuilder {
 	builder := &SSHClientConfigBuilder{
 		agentEnabled: true, // Enable ssh-agent by default
-		isDaemon:     util.IsDaemonMode(),
+		isDaemon:     true, // Always daemon mode - no interactive stdin prompts
 	}
 
 	// Check for external SSH agent from SSH_AUTH_SOCK
