@@ -164,6 +164,7 @@ func (ifo *InlineForwardOrchestrator) Start(ctx context.Context) error {
 		"localhost", // Localhost for UDS (will be overridden by SetUDSPath)
 		"",          // No forwardID for inline orchestrator
 		nil,         // No database for inline orchestrator
+		ifo.pool,    // Connection pool
 		ifo.exposeHop,
 	)
 

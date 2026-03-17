@@ -613,11 +613,14 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 	switch fwd.Type {
 	case db.LocalListenToRemote:
 		// For SSH -L forwarding, use the full service address from database
+		// TODO: Phase 4 - ForwardService needs to create and use a connection pool
+		// For now, pass nil (connection will be created per forward, not pooled)
 		localFwd := forwarding.NewLocalListenToRemote(
 			bindAddr,        // Full bind address (e.g., "127.0.0.1:8888")
 			fwd.ServiceAddr, // Full service address (e.g., "127.0.0.1:8888" or "192.168.1.100:8888")
 			fwd.ID,
 			s.db,
+			nil, // TODO: Pass connection pool in Phase 4
 			serviceHops,
 		)
 		// Set passphrase socket if available
@@ -631,11 +634,14 @@ func (s *ForwardService) startForward(fwd *db.Forward) error {
 		}
 
 	case db.RemoteListenToLocal:
+		// TODO: Phase 4 - ForwardService needs to create and use a connection pool
+		// For now, pass nil (connection will be created per forward, not pooled)
 		remoteFwd := forwarding.NewRemoteListenToLocal(
 			bindAddr,        // Full bind address (e.g., "127.0.0.1:8888")
 			fwd.ServiceAddr, // Full service address (e.g., "127.0.0.1:8888" or "192.168.1.100:8888")
 			fwd.ID,
 			s.db,
+			nil, // TODO: Pass connection pool in Phase 4
 			listenHops,
 		)
 		// Set passphrase socket if available

@@ -7,10 +7,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hallelujah-shih/ssh-multihop/internal/connection"
 	"github.com/hallelujah-shih/ssh-multihop/internal/db"
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
+	"github.com/hallelujah-shih/ssh-multihop/internal/util"
 	"go.uber.org/zap"
-	"golang.org/x/crypto/ssh"
 )
 
 // RemoteListenToLocal implements SSH -R: local service → remote listen
@@ -28,8 +29,6 @@ type RemoteListenToLocal struct {
 	remoteBindAddr string
 	// Local target
 	localAddr string // Full local service address (e.g., "127.0.0.1:11434")
-	localHost string
-	localPort int
 	forwardID string // For database status updates
 
 	// Database for status updates
@@ -44,10 +43,10 @@ type RemoteListenToLocal struct {
 	ctx         context.Context
 	cleanupOnce sync.Once // Ensure resources are only cleaned up once
 
-	// Connection management
+	// Connection management - uses connection pool
+	pool             *connection.ConnectionManager // Connection pool for SSH connections
 	hopChain         []*tunnel.HopConfig
-	connCleanup      CleanupFunc
-	sshClient        *ssh.Client
+	pooledConn       *connection.PooledConnection   // Active pooled connection for this forward
 	activeConns      map[net.Conn]struct{} // Track active connections for clean shutdown
 	connMu           sync.RWMutex          // Protects activeConns
 	passphraseSocket interface{}           // For SSH key passphrase retrieval
@@ -67,13 +66,15 @@ type RemoteListenToLocal struct {
 // localAddr: full local service address (e.g., "127.0.0.1:8888" or "192.168.1.100:8888")
 // forwardID: unique identifier for database status updates
 // db: database for status updates
+// pool: connection pool for SSH connections
 // hopChain: SSH hops to traverse
-func NewRemoteListenToLocal(remoteBindAddr, localAddr string, forwardID string, db *db.Database, hopChain []*tunnel.HopConfig) *RemoteListenToLocal {
+func NewRemoteListenToLocal(remoteBindAddr, localAddr string, forwardID string, db *db.Database, pool *connection.ConnectionManager, hopChain []*tunnel.HopConfig) *RemoteListenToLocal {
 	return &RemoteListenToLocal{
 		remoteBindAddr:      remoteBindAddr,
 		localAddr:           localAddr,
 		forwardID:           forwardID,
 		db:                  db,
+		pool:                pool,
 		hopChain:            hopChain,
 		status:              StatusStopped,
 		activeConns:         make(map[net.Conn]struct{}),
@@ -84,7 +85,9 @@ func NewRemoteListenToLocal(remoteBindAddr, localAddr string, forwardID string, 
 
 // String returns a string representation
 func (rf *RemoteListenToLocal) String() string {
-	return fmt.Sprintf("RemoteListenToLocal[%s → %s:%d]", rf.remoteBindAddr, rf.localHost, rf.localPort)
+	// Parse localAddr to extract host and port
+	host, port, _ := util.ParseAddress(rf.localAddr)
+	return fmt.Sprintf("RemoteListenToLocal[%s → %s:%d]", rf.remoteBindAddr, host, port)
 }
 
 // Type returns RemoteListenToLocal
@@ -153,24 +156,31 @@ func (rf *RemoteListenToLocal) Start(ctx context.Context) error {
 		}
 	}()
 
-	// Establish SSH connections
-	zap.L().Debug("Establishing SSH connections for remote forward",
-		zap.String("remote_bind", rf.remoteBindAddr),
-		zap.String("local", fmt.Sprintf("%s:%d", rf.localHost, rf.localPort)))
+	// Validate connection pool
+	if rf.pool == nil {
+		zap.L().Error("Connection pool is nil",
+			zap.String("forward", rf.String()))
+		return fmt.Errorf("connection pool is nil")
+	}
 
-	sshClient, connCleanup, err := establishSSHConnection(rf.hopChain, rf.passphraseSocket)
+	// Build connection signature for pooled connection
+	sig := rf.buildSignature()
+
+	// Acquire pooled connection
+	pooledConn, err := rf.pool.Acquire(innerCtx, sig, rf.forwardID)
 	if err != nil {
-		zap.L().Error("SSH connection failed",
+		zap.L().Error("Failed to acquire connection from pool",
 			zap.String("forward", rf.String()),
 			zap.Error(err))
-		return fmt.Errorf("failed to establish SSH connection: %w", err)
+		return fmt.Errorf("failed to acquire connection: %w", err)
 	}
 
 	// Request remote forwarding via SSH TCP/IP forward
 	// This creates a listener on the remote SSH server
-	listener, err := sshClient.Listen("tcp", rf.remoteBindAddr)
+	listener, err := pooledConn.Client.Listen("tcp", rf.remoteBindAddr)
 	if err != nil {
-		connCleanup()
+		// Release connection if listener creation fails
+		_ = rf.pool.Release(pooledConn, rf.forwardID)
 		zap.L().Error("Failed to listen on remote",
 			zap.String("forward", rf.String()),
 			zap.String("remote_bind", rf.remoteBindAddr),
@@ -179,8 +189,7 @@ func (rf *RemoteListenToLocal) Start(ctx context.Context) error {
 	}
 
 	// Success! Store resources and start forward
-	rf.sshClient = sshClient
-	rf.connCleanup = connCleanup
+	rf.pooledConn = pooledConn
 	rf.listener = listener
 
 	// CRITICAL: Setup deferred cleanup for partially initialized resources
@@ -202,14 +211,19 @@ func (rf *RemoteListenToLocal) Start(ctx context.Context) error {
 					rf.healthCheckTicker.Stop()
 				}
 
-				// Close SSH connection FIRST (will auto-cleanup remote listener)
-				if rf.connCleanup != nil {
-					zap.L().Info("Closing SSH connection (will auto-cleanup remote listener)",
+				// Release pooled connection back to pool
+				if rf.pooledConn != nil {
+					zap.L().Info("Releasing pooled connection",
 						zap.String("forward", rf.String()))
-					rf.connCleanup()
+					if err := rf.pool.Release(rf.pooledConn, rf.forwardID); err != nil {
+						zap.L().Error("Failed to release pooled connection",
+							zap.String("forward", rf.String()),
+							zap.Error(err))
+					}
+					rf.pooledConn = nil
 				}
 
-				// Close local listener object (no-op if SSH already closed it)
+				// Close listener
 				if rf.listener != nil {
 					_ = rf.listener.Close()
 				}
@@ -465,9 +479,16 @@ func (rf *RemoteListenToLocal) cleanupMonitor(ctx context.Context) {
 				zap.Int("count", activeConnCount))
 		}
 
-		// Step 4: Close SSH connections
-		if rf.connCleanup != nil {
-			rf.connCleanup()
+		// Step 4: Release pooled connection back to pool
+		if rf.pooledConn != nil {
+			zap.L().Info("Releasing pooled connection back to pool",
+				zap.String("forward", rf.String()))
+			if err := rf.pool.Release(rf.pooledConn, rf.forwardID); err != nil {
+				zap.L().Error("Failed to release pooled connection",
+					zap.String("forward", rf.String()),
+					zap.Error(err))
+			}
+			rf.pooledConn = nil
 		}
 
 		zap.L().Info("Unified resource cleanup complete",
@@ -486,21 +507,11 @@ func (rf *RemoteListenToLocal) HealthCheck() error {
 		return fmt.Errorf("listener is nil")
 	}
 
-	// Check if SSH client is still connected
-	if rf.sshClient == nil {
-		return fmt.Errorf("SSH client is nil")
-	}
-
-	// Send keepalive to check connection
-	_, _, err := rf.sshClient.SendRequest("keepalive@openssh.com", true, nil)
-	if err != nil {
-		return fmt.Errorf("SSH connection check failed: %w", err)
-	}
-
-	// Note: For RemoteListenToLocal, the listener is on the remote SSH server
-	// We cannot directly test it through sshClient.Dial()
-	// The SSH keepalive check above is sufficient to detect connection issues
-	// If the remote SSH server restarts, the listener will be invalidated automatically
+	// Note: Connection health is checked by the connection pool's health checker
+	// If the pooled connection becomes unhealthy, the health checker will cancel
+	// the context and notify all forwards using that connection
+	// The listener on the remote SSH server will be invalidated automatically
+	// if the connection fails
 
 	return nil
 }
@@ -552,4 +563,27 @@ func (rf *RemoteListenToLocal) startHealthMonitoring(ctx context.Context) {
 // SetPassphraseSocket sets the passphrase socket for retrieving SSH key passphrases
 func (rf *RemoteListenToLocal) SetPassphraseSocket(ps interface{}) {
 	rf.passphraseSocket = ps
+}
+
+// buildSignature creates a ConnectionSignature from the hop chain
+func (rf *RemoteListenToLocal) buildSignature() connection.ConnectionSignature {
+	if len(rf.hopChain) == 0 {
+		return connection.ConnectionSignature{}
+	}
+
+	// Get the final destination hop (last in chain)
+	finalHop := rf.hopChain[len(rf.hopChain)-1]
+
+	// Build jump chain from all hops except the last
+	jumpChain := make([]string, 0, len(rf.hopChain)-1)
+	for i := 0; i < len(rf.hopChain)-1; i++ {
+		jumpChain = append(jumpChain, rf.hopChain[i].Host)
+	}
+
+	return connection.ConnectionSignature{
+		Username:  finalHop.User,
+		Hostname:  finalHop.HostName,
+		Port:      finalHop.Port,
+		JumpChain: jumpChain,
+	}
 }
