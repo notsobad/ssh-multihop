@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync"
 
+	xagent "github.com/xanzy/ssh-agent"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -170,4 +172,62 @@ func (a *BuiltInAgent) GetAgent() sshagent.Agent {
 func CleanupOrphanedAgents() error {
 	// No-op for pure Go agent
 	return nil
+}
+
+// CheckExternalAgent validates SSH_AUTH_SOCK and returns information about it.
+// Returns (socketPath, keyCount, nil) if SSH_AUTH_SOCK is valid and has keys.
+// Returns ("", 0, nil) if SSH_AUTH_SOCK is not set or invalid (not an error).
+// Returns ("", 0, error) if there's an error checking the agent.
+func CheckExternalAgent() (string, int, error) {
+	socketPath := os.Getenv("SSH_AUTH_SOCK")
+	if socketPath == "" {
+		return "", 0, nil // No agent configured, not an error
+	}
+
+	// Verify socket exists and is accessible
+	fi, err := os.Stat(socketPath)
+	if err != nil {
+		zap.L().Debug("SSH_AUTH_SOCK exists but socket is not accessible",
+			zap.String("socket", socketPath),
+			zap.Error(err))
+		return "", 0, nil
+	}
+
+	// Verify it's a socket
+	if fi.Mode()&os.ModeSocket == 0 {
+		zap.L().Debug("SSH_AUTH_SOCK is not a socket",
+			zap.String("socket", socketPath),
+			zap.String("mode", fi.Mode().String()))
+		return "", 0, nil
+	}
+
+	// Connect to the external agent and verify it has keys
+	sshAgent, _, err := xagent.New()
+	if err != nil {
+		zap.L().Warn("Failed to connect to SSH agent from SSH_AUTH_SOCK",
+			zap.String("socket", socketPath),
+			zap.Error(err))
+		return "", 0, nil
+	}
+
+	// Check if agent has any keys
+	signers, err := sshAgent.Signers()
+	if err != nil {
+		zap.L().Warn("Failed to get signers from SSH agent",
+			zap.String("socket", socketPath),
+			zap.Error(err))
+		return "", 0, nil
+	}
+
+	if len(signers) == 0 {
+		zap.L().Debug("SSH agent from SSH_AUTH_SOCK has no keys",
+			zap.String("socket", socketPath))
+		return "", 0, nil
+	}
+
+	zap.L().Info("Auto-detected SSH agent from SSH_AUTH_SOCK",
+		zap.String("socket", socketPath),
+		zap.Int("keys_available", len(signers)))
+
+	return socketPath, len(signers), nil
 }

@@ -35,11 +35,26 @@ type sshAgent interface {
 }
 
 // NewSSHClientConfigBuilder creates a new SSH client config builder.
+// It automatically checks for SSH_AUTH_SOCK and logs available agents.
 func NewSSHClientConfigBuilder() *SSHClientConfigBuilder {
-	return &SSHClientConfigBuilder{
+	builder := &SSHClientConfigBuilder{
 		agentEnabled: true, // Enable ssh-agent by default
 		isDaemon:     util.IsDaemonMode(),
 	}
+
+	// Check for external SSH agent from SSH_AUTH_SOCK
+	socketPath, keyCount, err := agentpkg.CheckExternalAgent()
+	if err != nil {
+		zap.L().Debug("Error checking SSH_AUTH_SOCK", zap.Error(err))
+	} else if socketPath != "" {
+		zap.L().Info("SSH agent from SSH_AUTH_SOCK is available",
+			zap.String("socket", socketPath),
+			zap.Int("keys", keyCount))
+	} else {
+		zap.L().Debug("No SSH agent detected from SSH_AUTH_SOCK")
+	}
+
+	return builder
 }
 
 // SetAgent sets a custom SSH agent (useful for testing).
