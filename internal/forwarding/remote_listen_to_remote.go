@@ -524,7 +524,15 @@ func (inf *RemoteListenToRemote) Stop() error {
 	return nil
 }
 
-// HealthCheck checks if the forward is healthy
+// HealthCheck checks the health of the forward.
+//
+// Health monitoring is primarily handled by the ConnectionManager's
+// healthChecker, which periodically sends keepalive requests to
+// sourcePooledConn and targetPooledConn. If a connection fails,
+// the healthChecker cancels the forward's context, triggering cleanup.
+//
+// This method exists for interface compatibility but performs no
+// active health checking since the pool handles it.
 func (inf *RemoteListenToRemote) HealthCheck() error {
 	if inf.Status() != StatusRunning {
 		return fmt.Errorf("forward not running (status: %s)", inf.Status())
@@ -535,26 +543,9 @@ func (inf *RemoteListenToRemote) HealthCheck() error {
 		return fmt.Errorf("listener is nil")
 	}
 
-	// Check pooled connections exist and are healthy
-	if inf.sourcePooledConn == nil {
-		return fmt.Errorf("source pooled connection is nil")
-	}
-	if inf.targetPooledConn == nil {
-		return fmt.Errorf("target pooled connection is nil")
-	}
-
-	// Send keepalive to check source SSH connection health
-	// Use standard openssh.com keepalive type (not golang.org)
-	_, _, err := inf.sourcePooledConn.Client.SendRequest("keepalive@openssh.com", true, nil)
-	if err != nil {
-		return fmt.Errorf("source SSH connection check failed: %w", err)
-	}
-
-	// Send keepalive to check target SSH connection health
-	_, _, err = inf.targetPooledConn.Client.SendRequest("keepalive@openssh.com", true, nil)
-	if err != nil {
-		return fmt.Errorf("target SSH connection check failed: %w", err)
-	}
+	// Note: Connection health is checked by the connection pool's health checker
+	// If either sourcePooledConn or targetPooledConn becomes unhealthy, the health
+	// checker will cancel the context and trigger cleanup via cleanupMonitor.
 
 	return nil
 }
