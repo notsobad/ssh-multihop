@@ -225,6 +225,10 @@ func runDaemon(c *cli.Context) error {
 
 	// Start service (load and start all forwards)
 	if err := svc.Start(); err != nil {
+		// Cleanup service if start fails
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stopCancel()
+		_ = svc.StopWithContext(stopCtx)
 		return fmt.Errorf("failed to start service: %w", err)
 	}
 
