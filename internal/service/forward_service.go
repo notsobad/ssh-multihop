@@ -1116,7 +1116,13 @@ func buildHopFromHost(parser *config.Parser, host string) (*tunnel.HopConfig, er
 	if parser != nil {
 		// Try to get config from SSH config
 		hostConfig, err := parser.GetHostConfig(host)
-		if err == nil {
+		if err != nil {
+			// SSH config parse failed, log debug and continue with defaults
+			zap.L().Debug("SSH config parse failed, using defaults",
+				zap.String("host", host),
+				zap.Error(err),
+			)
+		} else {
 			// Found in SSH config
 			hop.HostName = hostConfig.HostName
 			hop.Port = hostConfig.Port
