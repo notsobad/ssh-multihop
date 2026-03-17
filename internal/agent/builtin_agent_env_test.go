@@ -16,7 +16,9 @@ func TestCheckExternalAgent_NoEnvVar(t *testing.T) {
 	unsetEnv(t, "SSH_AUTH_SOCK")
 
 	logger := zaptest.NewLogger(t)
-	defer logger.Sync()
+	defer func() {
+		_ = logger.Sync()
+	}()
 
 	// Override the global logger for this test
 	old := zap.L()
@@ -36,7 +38,9 @@ func TestCheckExternalAgent_InvalidSocket(t *testing.T) {
 	setEnv(t, "SSH_AUTH_SOCK", "/nonexistent/path/to/agent.sock")
 
 	logger := zaptest.NewLogger(t)
-	defer logger.Sync()
+	defer func() {
+		_ = logger.Sync()
+	}()
 
 	// Override the global logger for this test
 	old := zap.L()
@@ -61,7 +65,9 @@ func TestCheckExternalAgent_NotASocket(t *testing.T) {
 	setEnv(t, "SSH_AUTH_SOCK", tmpFile)
 
 	logger := zaptest.NewLogger(t)
-	defer logger.Sync()
+	defer func() {
+		_ = logger.Sync()
+	}()
 
 	// Override the global logger for this test
 	old := zap.L()
@@ -81,9 +87,9 @@ func setEnv(t *testing.T, key, value string) {
 	original := os.Getenv(key)
 	t.Cleanup(func() {
 		if original == "" {
-			os.Unsetenv(key)
+			_ = os.Unsetenv(key)
 		} else {
-			os.Setenv(key, original)
+			_ = os.Setenv(key, original)
 		}
 	})
 	err := os.Setenv(key, value)
@@ -96,7 +102,7 @@ func unsetEnv(t *testing.T, key string) {
 	original := os.Getenv(key)
 	t.Cleanup(func() {
 		if original != "" {
-			os.Setenv(key, original)
+			_ = os.Setenv(key, original)
 		}
 	})
 	err := os.Unsetenv(key)
