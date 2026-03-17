@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -112,4 +113,93 @@ func (d *Database) CleanStatuses() error {
 // Transaction executes the given function in a database transaction
 func (d *Database) Transaction(fn func(tx *gorm.DB) error) error {
 	return d.db.Transaction(fn)
+}
+
+// ForwardWithStatus represents a forward with its status
+// This is a separate result struct for JOIN queries (not modifying Forward model)
+// We use embedded structs to avoid GORM relation confusion
+type ForwardWithStatus struct {
+	ForwardID   string         `gorm:"column:id" json:"id"`
+	Type        string         `gorm:"column:type" json:"type"`
+	ListenHost  string         `gorm:"column:listen_host" json:"listen_host"`
+	ServiceHost string         `gorm:"column:service_host" json:"service_host"`
+	ListenAddr  string         `gorm:"column:listen_addr" json:"listen_addr"`
+	ServiceAddr string         `gorm:"column:service_addr" json:"service_addr"`
+	MaxConns    int            `gorm:"column:max_conns" json:"max_conns"`
+	Description string         `gorm:"column:description" json:"description"`
+	CreatedAt   time.Time      `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt   time.Time      `gorm:"column:updated_at" json:"updated_at"`
+	DeletedAt   gorm.DeletedAt `gorm:"column:deleted_at" json:"-"`
+
+	// Status fields (from forward_status table, may be null)
+	Status        *string    `gorm:"column:status" json:"status,omitempty"`
+	LastHeartbeat *time.Time `gorm:"column:last_heartbeat" json:"last_heartbeat,omitempty"`
+	ErrorMessage  *string    `gorm:"column:error_message" json:"error_message,omitempty"`
+}
+
+// ToForward converts ForwardWithStatus to Forward model
+func (fws *ForwardWithStatus) ToForward() Forward {
+	return Forward{
+		ID:          fws.ForwardID,
+		Type:        ForwardType(fws.Type),
+		ListenHost:  fws.ListenHost,
+		ServiceHost: fws.ServiceHost,
+		ListenAddr:  fws.ListenAddr,
+		ServiceAddr: fws.ServiceAddr,
+		MaxConns:    fws.MaxConns,
+		Description: fws.Description,
+		CreatedAt:   fws.CreatedAt,
+		UpdatedAt:   fws.UpdatedAt,
+		DeletedAt:   fws.DeletedAt,
+	}
+}
+
+// ToStatus converts ForwardWithStatus to ForwardStatus model (if status exists)
+func (fws *ForwardWithStatus) ToStatus() *ForwardStatus {
+	if fws.Status == nil {
+		return nil
+	}
+
+	var errorMessage string
+	if fws.ErrorMessage != nil {
+		errorMessage = *fws.ErrorMessage
+	}
+
+	return &ForwardStatus{
+		ForwardID:     fws.ForwardID,
+		Status:        *fws.Status,
+		LastHeartbeat: *fws.LastHeartbeat,
+		ErrorMessage:  errorMessage,
+		// CreatedAt/UpdatedAt from status table are not included in the JOIN
+	}
+}
+
+// ListForwardsWithStatus lists all forwards with their statuses using a single LEFT JOIN query
+// This reduces database round-trips from O(N) to O(1) compared to calling GetStatus() for each forward
+func (d *Database) ListForwardsWithStatus() ([]ForwardWithStatus, error) {
+	var results []ForwardWithStatus
+
+	query := `
+		SELECT
+			f.id,
+			f.type,
+			f.listen_host,
+			f.service_host,
+			f.listen_addr,
+			f.service_addr,
+			f.max_conns,
+			f.description,
+			f.created_at,
+			f.updated_at,
+			f.deleted_at,
+			fs.status,
+			fs.last_heartbeat,
+			fs.error_message
+		FROM forwards f
+		LEFT JOIN forward_status fs ON f.id = fs.forward_id
+	`
+
+	err := d.db.Raw(query).Scan(&results).Error
+
+	return results, err
 }

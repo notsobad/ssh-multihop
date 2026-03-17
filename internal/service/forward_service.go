@@ -273,21 +273,25 @@ func (s *ForwardService) syncLoop(ctx context.Context) {
 func (s *ForwardService) sync() {
 	startTime := time.Now()
 
-	// Get all forwards from database
-	dbForwards, err := s.db.ListForwards()
+	// Get all forwards with statuses from database (single LEFT JOIN query)
+	dbForwardsWithStatus, err := s.db.ListForwardsWithStatus()
 	if err != nil {
 		zap.L().Error("Sync: Failed to list forwards from database", zap.Error(err))
 		return
 	}
 
-	// Build database ID set
+	// Build database ID set and convert to Forward slice
 	dbIDs := make(map[string]bool)
-	for _, fwd := range dbForwards {
-		dbIDs[fwd.ID] = true
+	dbForwards := make([]db.Forward, len(dbForwardsWithStatus))
+	for i, fwdWithStatus := range dbForwardsWithStatus {
+		dbForwards[i] = fwdWithStatus.ToForward()
+		dbIDs[fwdWithStatus.ForwardID] = true
 	}
 
 	// Find forwards to start (in DB, not in memory)
-	for _, fwd := range dbForwards {
+	for _, fwdWithStatus := range dbForwardsWithStatus {
+		fwd := fwdWithStatus.ToForward()
+
 		s.mu.RLock()
 		_, exists := s.forwards[fwd.ID]
 		s.mu.RUnlock()
@@ -305,10 +309,9 @@ func (s *ForwardService) sync() {
 			s.pendingMu.Unlock()
 
 			// Check if this forward has an error status from previous attempt
-			status, err := s.db.GetStatus(fwd.ID)
 			shouldStart := true
 
-			if err == nil && status.Status == "error" {
+			if fwdWithStatus.Status != nil && *fwdWithStatus.Status == "error" {
 				// Forward has error status - apply exponential backoff
 				shouldRebuild, nextRebuildIn := s.shouldRebuild(fwd.ID)
 
