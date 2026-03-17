@@ -21,7 +21,11 @@ func TestCreateForwardAsync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create database: %v", err)
 	}
-	defer database.Close()
+	defer func() {
+		if err := database.Close(); err != nil {
+			t.Logf("Failed to close database: %v", err)
+		}
+	}()
 
 	svc := service.NewWithContext(context.Background(), database)
 	handlers := New(svc, database)
@@ -75,7 +79,11 @@ func TestCreateForwardSyncTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create database: %v", err)
 	}
-	defer database.Close()
+	defer func() {
+		if err := database.Close(); err != nil {
+			t.Logf("Failed to close database: %v", err)
+		}
+	}()
 
 	svc := service.NewWithContext(context.Background(), database)
 	handlers := New(svc, database)
@@ -145,7 +153,11 @@ func TestCreateForwardSyncImmediateError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create database: %v", err)
 	}
-	defer database.Close()
+	defer func() {
+		if err := database.Close(); err != nil {
+			t.Logf("Failed to close database: %v", err)
+		}
+	}()
 
 	svc := service.NewWithContext(context.Background(), database)
 	handlers := New(svc, database)
