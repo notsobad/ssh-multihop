@@ -184,6 +184,18 @@ func (cm *ConnectionManager) Acquire(ctx context.Context, sig ConnectionSignatur
 			// Mark as closed
 			conn.Close()
 
+			// CRITICAL: Close ALL SSH clients in reverse order (including intermediate hops)
+			if len(conn.AllClients) > 0 {
+				for i := len(conn.AllClients) - 1; i >= 0; i-- {
+					if conn.AllClients[i] != nil {
+						_ = conn.AllClients[i].Close()
+					}
+				}
+			} else if conn.Client != nil {
+				// Fallback for connections created before AllClients was added
+				_ = conn.Client.Close()
+			}
+
 			// Continue to create new connection below
 		} else {
 			// Connection is alive, check if it's idle (lingering)
@@ -226,7 +238,8 @@ func (cm *ConnectionManager) Acquire(ctx context.Context, sig ConnectionSignatur
 		cm.mu.RUnlock()
 
 		// Create new SSH connection
-		sshClient, err := cm.dialSSH(ctx, sig)
+		// CRITICAL: Save allClients to properly close intermediate hops later
+		sshClient, allClients, err := cm.dialSSH(ctx, sig)
 		if err != nil {
 			return nil, fmt.Errorf("failed to dial SSH: %w", err)
 		}
@@ -235,6 +248,7 @@ func (cm *ConnectionManager) Acquire(ctx context.Context, sig ConnectionSignatur
 		connCtx, connCancel := context.WithCancel(context.Background())
 		pooledConn := &PooledConnection{
 			Client:     sshClient,
+			AllClients: allClients, // Store all clients including intermediate hops
 			Signature:  sig,
 			CreatedAt:  time.Now(),
 			LastUsedAt: time.Now(),
@@ -278,30 +292,32 @@ func (cm *ConnectionManager) Acquire(ctx context.Context, sig ConnectionSignatur
 
 // dialSSH establishes a new SSH connection for the given signature.
 // It uses the hopConfigProvider to get the hop configuration.
-func (cm *ConnectionManager) dialSSH(ctx context.Context, sig ConnectionSignature) (*ssh.Client, error) {
+// Returns the final client and all intermediate clients for proper cleanup.
+func (cm *ConnectionManager) dialSSH(ctx context.Context, sig ConnectionSignature) (*ssh.Client, []*ssh.Client, error) {
 	// Check if we have a hop config provider
 	if cm.hopConfigProvider == nil {
-		return nil, fmt.Errorf("cannot create connection: hopConfigProvider is nil")
+		return nil, nil, fmt.Errorf("cannot create connection: hopConfigProvider is nil")
 	}
 
 	// Get hop configuration for this signature
 	hops, builder, err := cm.hopConfigProvider(sig)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get hop config: %w", err)
+		return nil, nil, fmt.Errorf("failed to get hop config: %w", err)
 	}
 
 	if builder == nil {
-		return nil, fmt.Errorf("builder is nil")
+		return nil, nil, fmt.Errorf("builder is nil")
 	}
 
 	// Establish SSH connection through the hop chain
 	// Note: Establish returns finalClient, allClients, error
-	finalClient, _, err := Establish(hops, builder)
+	// CRITICAL: We must keep allClients to properly close intermediate hops
+	finalClient, allClients, err := Establish(hops, builder)
 	if err != nil {
-		return nil, fmt.Errorf("failed to establish SSH connection: %w", err)
+		return nil, nil, fmt.Errorf("failed to establish SSH connection: %w", err)
 	}
 
-	return finalClient, nil
+	return finalClient, allClients, nil
 }
 
 // Release releases a connection back to the pool.
@@ -344,6 +360,7 @@ func (cm *ConnectionManager) lingerAndClose(conn *PooledConnection) {
 
 // closeConnection removes a connection from the pool and closes the SSH client.
 // It is called when a connection's lingering timeout expires.
+// CRITICAL: Closes ALL clients in the hop chain (including intermediate hops) to prevent leaks.
 func (cm *ConnectionManager) closeConnection(conn *PooledConnection) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
@@ -373,8 +390,18 @@ func (cm *ConnectionManager) closeConnection(conn *PooledConnection) {
 	// Mark as closed
 	conn.Close()
 
-	// Close the underlying SSH client
-	if conn.Client != nil {
+	// CRITICAL: Close ALL SSH clients in reverse order (final first, then intermediates)
+	// This ensures proper cleanup in multi-hop (ProxyJump) scenarios
+	// AllClients order: [hop0, hop1, ..., finalClient]
+	// Close order: finalClient, hopN, ..., hop1, hop0
+	if len(conn.AllClients) > 0 {
+		for i := len(conn.AllClients) - 1; i >= 0; i-- {
+			if conn.AllClients[i] != nil {
+				_ = conn.AllClients[i].Close()
+			}
+		}
+	} else if conn.Client != nil {
+		// Fallback for connections created before AllClients was added
 		_ = conn.Client.Close()
 	}
 }
@@ -421,6 +448,7 @@ func (cm *ConnectionManager) isConnectionAlive(conn *PooledConnection) bool {
 
 // Close closes all connections in the pool and stops the background goroutine.
 // This method is idempotent - calling it multiple times is safe.
+// CRITICAL: Closes ALL clients in hop chains (including intermediate hops) to prevent leaks.
 func (cm *ConnectionManager) Close() error {
 	var err error
 	cm.closeOnce.Do(func() {
@@ -438,6 +466,19 @@ func (cm *ConnectionManager) Close() error {
 
 			conn.Close()
 			delete(cm.pools, hash)
+
+			// CRITICAL: Close ALL SSH clients in reverse order
+			// This ensures proper cleanup in multi-hop (ProxyJump) scenarios
+			if len(conn.AllClients) > 0 {
+				for i := len(conn.AllClients) - 1; i >= 0; i-- {
+					if conn.AllClients[i] != nil {
+						_ = conn.AllClients[i].Close()
+					}
+				}
+			} else if conn.Client != nil {
+				// Fallback for connections created before AllClients was added
+				_ = conn.Client.Close()
+			}
 		}
 
 		// Close health checker

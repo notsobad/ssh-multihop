@@ -174,11 +174,17 @@ func (s ConnectionStatus) String() string {
 // - Reference count (number of active users)
 // - Connection status (active, idle, closed)
 // - Context for cancellation
+// - All intermediate hop connections (for proper cleanup in multi-hop scenarios)
 //
 // All operations are thread-safe using sync.RWMutex.
 type PooledConnection struct {
-	// Client is the underlying SSH client.
+	// Client is the underlying SSH client (final destination).
 	Client *ssh.Client
+
+	// AllClients contains all SSH clients in the hop chain, including intermediate hops.
+	// This is critical for proper resource cleanup in multi-hop (ProxyJump) scenarios.
+	// Order: [hop0, hop1, ..., finalClient] where Client == AllClients[len(AllClients)-1]
+	AllClients []*ssh.Client
 
 	// Signature uniquely identifies this connection in the pool.
 	Signature ConnectionSignature
