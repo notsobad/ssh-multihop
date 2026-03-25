@@ -1114,9 +1114,20 @@ func (s *ForwardService) buildHopsFromSignature(sig connection.ConnectionSignatu
 		hops = append(hops, hop)
 	}
 
+	// Reverse-lookup: find the SSH config alias whose HostName matches sig.Hostname
+	hostAlias := sig.Hostname
+	if sshConfig != nil && sshConfig.Hosts != nil {
+		for alias, hostConfig := range sshConfig.Hosts {
+			if hostConfig.HostName == sig.Hostname {
+				hostAlias = alias
+				break
+			}
+		}
+	}
+
 	// Add the final destination hop
 	finalHop := &tunnel.HopConfig{
-		Host:     sig.Hostname,
+		Host:     hostAlias,
 		HostName: sig.Hostname,
 		Port:     sig.Port,
 		User:     sig.Username,
@@ -1124,7 +1135,7 @@ func (s *ForwardService) buildHopsFromSignature(sig connection.ConnectionSignatu
 
 	// Try to get additional config from SSH config for final destination
 	if sshConfig != nil {
-		if hostConfig, err := sshConfig.GetHostConfig(sig.Hostname); err == nil {
+		if hostConfig, err := sshConfig.GetHostConfig(hostAlias); err == nil {
 			// Merge SSH config with signature values (signature takes precedence)
 			if finalHop.HostName == "" || finalHop.HostName == sig.Hostname {
 				finalHop.HostName = hostConfig.HostName
