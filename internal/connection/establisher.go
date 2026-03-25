@@ -37,6 +37,7 @@ func Establish(hops []*tunnel.HopConfig, builder *SSHClientConfigBuilder) (final
 		// Build SSH config for this hop
 		sshConfig, err := builder.Build(hop)
 		if err != nil {
+			closeAllClients(allClients)
 			return nil, nil, fmt.Errorf("failed to build SSH config for hop %d (%s): %w", i, hop.Host, err)
 		}
 
@@ -55,6 +56,7 @@ func Establish(hops []*tunnel.HopConfig, builder *SSHClientConfigBuilder) (final
 		}
 
 		if err != nil {
+			closeAllClients(allClients)
 			return nil, nil, fmt.Errorf("failed to connect to hop %d (%s at %s): %w", i, hop.Host, addr, err)
 		}
 
@@ -64,6 +66,7 @@ func Establish(hops []*tunnel.HopConfig, builder *SSHClientConfigBuilder) (final
 		if i == 0 {
 			if err := util.SetTCPKeepalive(conn); err != nil {
 				_ = conn.Close()
+				closeAllClients(allClients)
 				return nil, nil, fmt.Errorf("failed to configure TCP keepalive for hop %d (%s): %w", i, hop.Host, err)
 			}
 		}
@@ -72,6 +75,7 @@ func Establish(hops []*tunnel.HopConfig, builder *SSHClientConfigBuilder) (final
 		sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, sshConfig)
 		if err != nil {
 			_ = conn.Close()
+			closeAllClients(allClients)
 			return nil, nil, fmt.Errorf("SSH handshake failed for hop %d (%s): %w", i, hop.Host, err)
 		}
 
@@ -83,6 +87,16 @@ func Establish(hops []*tunnel.HopConfig, builder *SSHClientConfigBuilder) (final
 	// Return final client and all clients
 	finalClient = allClients[len(allClients)-1]
 	return finalClient, allClients, nil
+}
+
+// closeAllClients closes all SSH clients in reverse order.
+// This is used to cleanup partially established connections on error.
+func closeAllClients(clients []*ssh.Client) {
+	for i := len(clients) - 1; i >= 0; i-- {
+		if clients[i] != nil {
+			_ = clients[i].Close()
+		}
+	}
 }
 
 // defaultTimeout is the default timeout for establishing TCP connections
