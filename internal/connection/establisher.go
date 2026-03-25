@@ -1,8 +1,10 @@
 package connection
 
 import (
+	"context"
 	"fmt"
 	"net"
+	"time"
 
 	"github.com/hallelujah-shih/ssh-multihop/internal/tunnel"
 	"github.com/hallelujah-shih/ssh-multihop/internal/util"
@@ -100,4 +102,177 @@ func closeAllClients(clients []*ssh.Client) {
 }
 
 // defaultTimeout is the default timeout for establishing TCP connections
-const defaultTimeout = 30 * 1000000000 // 30 seconds in nanoseconds
+const defaultTimeout = 30 * time.Second
+
+// HopSource indicates how a hop connection was obtained
+type HopSource int
+
+const (
+	// HopCreated means the connection was newly created
+	HopCreated HopSource = iota
+	// HopReused means the connection was reused from pool
+	HopReused
+)
+
+// HopInfo contains information about a hop connection
+type HopInfo struct {
+	Client   *ssh.Client
+	Source   HopSource
+	PoolHash string // hash in pool if reused, empty if created
+}
+
+// EstablishWithReuse establishes SSH connections through multiple hops with reuse support.
+//
+// Unlike Establish(), this function attempts to reuse intermediate hop connections
+// from the connection pool. This is critical for multi-hop (ProxyJump) scenarios
+// where multiple forwards share the same intermediate hops.
+//
+// Parameters:
+//   - ctx: context for cancellation
+//   - hops: the hop chain to establish
+//   - builder: SSH client config builder
+//   - pool: connection manager for reuse (can be nil to disable reuse)
+//   - forwardID: forward identifier for health check registration
+//
+// Returns:
+//   - finalClient: the last SSH client in the chain (for port forwarding)
+//   - hopInfos: information about each hop (for proper cleanup)
+//   - error: any error that occurred
+//
+// Example:
+//
+//	Forward A: local -> t2 -> vmr.u24
+//	  - Creates t2 connection, adds to pool
+//	  - Creates vmr connection
+//	Forward B: local -> t2 -> dc4
+//	  - Reuses t2 connection from pool (HopReused)
+//	  - Creates dc4 connection
+func EstablishWithReuse(
+	ctx context.Context,
+	hops []*tunnel.HopConfig,
+	builder *SSHClientConfigBuilder,
+	pool *ConnectionManager,
+	forwardID string,
+) (finalClient *ssh.Client, hopInfos []HopInfo, err error) {
+	if len(hops) == 0 {
+		return nil, nil, fmt.Errorf("no hops provided")
+	}
+
+	if builder == nil {
+		return nil, nil, fmt.Errorf("builder is nil")
+	}
+
+	hopInfos = make([]HopInfo, 0, len(hops))
+	var prevClient *ssh.Client
+
+	for i, hop := range hops {
+		select {
+		case <-ctx.Done():
+			cleanupCreatedHops(hopInfos)
+			return nil, nil, ctx.Err()
+		default:
+		}
+
+		partialSig := buildPartialSignature(hops[:i+1])
+		var client *ssh.Client
+		var source HopSource
+		var poolHash string
+
+		if pool != nil {
+			pooledConn, acquireErr := pool.acquirePartial(ctx, partialSig, forwardID)
+			if acquireErr == nil && pooledConn != nil {
+				client = pooledConn.Client
+				source = HopReused
+				poolHash = partialSig.Hash()
+			}
+		}
+
+		if client == nil {
+			sshConfig, buildErr := builder.Build(hop)
+			if buildErr != nil {
+				cleanupCreatedHops(hopInfos)
+				return nil, nil, fmt.Errorf("failed to build SSH config for hop %d (%s): %w", i, hop.Host, buildErr)
+			}
+
+			addr := net.JoinHostPort(hop.HostName, fmt.Sprintf("%d", hop.Port))
+			var conn net.Conn
+
+			if i == 0 {
+				conn, err = net.DialTimeout("tcp", addr, defaultTimeout)
+			} else {
+				conn, err = prevClient.Dial("tcp", addr)
+			}
+
+			if err != nil {
+				cleanupCreatedHops(hopInfos)
+				return nil, nil, fmt.Errorf("failed to connect to hop %d (%s at %s): %w", i, hop.Host, addr, err)
+			}
+
+			if i == 0 {
+				if keepaliveErr := util.SetTCPKeepalive(conn); keepaliveErr != nil {
+					_ = conn.Close()
+					cleanupCreatedHops(hopInfos)
+					return nil, nil, fmt.Errorf("failed to configure TCP keepalive for hop %d (%s): %w", i, hop.Host, keepaliveErr)
+				}
+			}
+
+			sshConn, chans, reqs, handshakeErr := ssh.NewClientConn(conn, addr, sshConfig)
+			if handshakeErr != nil {
+				_ = conn.Close()
+				cleanupCreatedHops(hopInfos)
+				return nil, nil, fmt.Errorf("SSH handshake failed for hop %d (%s): %w", i, hop.Host, handshakeErr)
+			}
+
+			client = ssh.NewClient(sshConn, chans, reqs)
+			source = HopCreated
+
+			if pool != nil && i < len(hops)-1 {
+				pool.addPartial(partialSig, client, forwardID)
+			}
+		}
+
+		hopInfos = append(hopInfos, HopInfo{
+			Client:   client,
+			Source:   source,
+			PoolHash: poolHash,
+		})
+		prevClient = client
+	}
+
+	if len(hopInfos) == 0 {
+		return nil, nil, fmt.Errorf("no connections established")
+	}
+	finalClient = hopInfos[len(hopInfos)-1].Client
+	return finalClient, hopInfos, nil
+}
+
+// buildPartialSignature creates a ConnectionSignature for a partial hop chain.
+// This is used to identify intermediate hops in the pool for reuse.
+func buildPartialSignature(hops []*tunnel.HopConfig) ConnectionSignature {
+	if len(hops) == 0 {
+		return ConnectionSignature{}
+	}
+
+	finalHop := hops[len(hops)-1]
+	jumpChain := make([]string, 0, len(hops)-1)
+	for i := 0; i < len(hops)-1; i++ {
+		jumpChain = append(jumpChain, hops[i].Host)
+	}
+
+	return ConnectionSignature{
+		Username:  finalHop.User,
+		Hostname:  finalHop.HostName,
+		Port:      finalHop.Port,
+		JumpChain: jumpChain,
+	}
+}
+
+// cleanupCreatedHops closes only the created (non-reused) hops.
+// This is called on error to clean up partial connections.
+func cleanupCreatedHops(hopInfos []HopInfo) {
+	for i := len(hopInfos) - 1; i >= 0; i-- {
+		if hopInfos[i].Source == HopCreated && hopInfos[i].Client != nil {
+			_ = hopInfos[i].Client.Close()
+		}
+	}
+}

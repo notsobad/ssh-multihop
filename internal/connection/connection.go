@@ -184,7 +184,15 @@ type PooledConnection struct {
 	// AllClients contains all SSH clients in the hop chain, including intermediate hops.
 	// This is critical for proper resource cleanup in multi-hop (ProxyJump) scenarios.
 	// Order: [hop0, hop1, ..., finalClient] where Client == AllClients[len(AllClients)-1]
+	//
+	// Deprecated: Use HopInfos instead for proper hop reuse cleanup.
 	AllClients []*ssh.Client
+
+	// HopInfos contains detailed information about each hop in the chain.
+	// This is used for proper cleanup in hop reuse scenarios:
+	// - HopCreated hops should be closed when this connection is released
+	// - HopReused hops should only have their reference count decremented
+	HopInfos []HopInfo
 
 	// Signature uniquely identifies this connection in the pool.
 	Signature ConnectionSignature

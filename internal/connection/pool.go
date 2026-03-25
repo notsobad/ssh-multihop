@@ -290,16 +290,78 @@ func (cm *ConnectionManager) Acquire(ctx context.Context, sig ConnectionSignatur
 	return pooledConn, nil
 }
 
+// acquirePartial attempts to acquire an existing partial hop connection from the pool.
+// This is used for hop reuse in multi-hop (ProxyJump) scenarios.
+// Returns error if not found or connection is dead.
+func (cm *ConnectionManager) acquirePartial(ctx context.Context, sig ConnectionSignature, forwardID string) (*PooledConnection, error) {
+	hash := sig.Hash()
+
+	cm.mu.RLock()
+	conn, exists := cm.pools[hash]
+	cm.mu.RUnlock()
+
+	if !exists {
+		return nil, fmt.Errorf("partial connection not found")
+	}
+
+	if !cm.isConnectionAlive(conn) {
+		return nil, fmt.Errorf("partial connection is dead")
+	}
+
+	if err := conn.Acquire(); err != nil {
+		return nil, fmt.Errorf("failed to acquire partial connection: %w", err)
+	}
+
+	cm.healthChecker.RegisterForward(conn, forwardID)
+
+	return conn, nil
+}
+
+// addPartial adds a newly created partial hop connection to the pool for reuse.
+// Only adds intermediate hops (not the final destination) to avoid polluting the pool.
+func (cm *ConnectionManager) addPartial(sig ConnectionSignature, client *ssh.Client, forwardID string) {
+	hash := sig.Hash()
+
+	cm.mu.RLock()
+	_, exists := cm.pools[hash]
+	cm.mu.RUnlock()
+
+	if exists {
+		return
+	}
+
+	connCtx, connCancel := context.WithCancel(context.Background())
+	pooledConn := &PooledConnection{
+		Client:     client,
+		Signature:  sig,
+		CreatedAt:  time.Now(),
+		LastUsedAt: time.Now(),
+		Status:     StatusActive,
+		RefCount:   1,
+		Context:    connCtx,
+		CancelFunc: connCancel,
+	}
+
+	cm.mu.Lock()
+	if _, exists := cm.pools[hash]; exists {
+		cm.mu.Unlock()
+		connCancel()
+		return
+	}
+	cm.pools[hash] = pooledConn
+	cm.mu.Unlock()
+
+	cm.healthChecker.Monitor(pooledConn)
+}
+
 // dialSSH establishes a new SSH connection for the given signature.
 // It uses the hopConfigProvider to get the hop configuration.
 // Returns the final client and all intermediate clients for proper cleanup.
 func (cm *ConnectionManager) dialSSH(ctx context.Context, sig ConnectionSignature) (*ssh.Client, []*ssh.Client, error) {
-	// Check if we have a hop config provider
 	if cm.hopConfigProvider == nil {
 		return nil, nil, fmt.Errorf("cannot create connection: hopConfigProvider is nil")
 	}
 
-	// Get hop configuration for this signature
 	hops, builder, err := cm.hopConfigProvider(sig)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get hop config: %w", err)
@@ -309,12 +371,14 @@ func (cm *ConnectionManager) dialSSH(ctx context.Context, sig ConnectionSignatur
 		return nil, nil, fmt.Errorf("builder is nil")
 	}
 
-	// Establish SSH connection through the hop chain
-	// Note: Establish returns finalClient, allClients, error
-	// CRITICAL: We must keep allClients to properly close intermediate hops
-	finalClient, allClients, err := Establish(hops, builder)
+	finalClient, hopInfos, err := EstablishWithReuse(ctx, hops, builder, cm, "")
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to establish SSH connection: %w", err)
+	}
+
+	allClients := make([]*ssh.Client, len(hopInfos))
+	for i, info := range hopInfos {
+		allClients[i] = info.Client
 	}
 
 	return finalClient, allClients, nil
